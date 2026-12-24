@@ -28,6 +28,16 @@ use crate::{b64, validate};
 pub const KEY_FILE: &str = "key";
 /// The file of the sealed secrets.
 pub const SECRETS_FILE: &str = "secrets.json";
+/// The empty file whose `flock` serialises the read-modify-write of `secrets.json` across processes.
+const LOCK_FILE: &str = ".lock";
+/// `O_NOFOLLOW` of this platform: the open of the lock file fails on a symlink instead of
+/// following it. Zero elsewhere, where the symlink check in `lock` is the only guard.
+#[cfg(target_os = "linux")]
+const O_NOFOLLOW: i32 = 0o400_000;
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+const O_NOFOLLOW: i32 = 0;
 /// The version of `secrets.json`.
 pub const FORMAT_VERSION: u64 = 1;
 /// The start of every value's additional data; the name follows.
@@ -138,6 +148,7 @@ impl Store {
     pub fn put(&self, secret: &Secret, updated: u64) -> Result<bool, StoreError> {
         validate(&secret.name, &secret.comment, &secret.value)
             .map_err(|e| StoreError(e.to_string()))?;
+        let _lock = self.lock()?;
         let mut records = self.records()?;
         let key = match self.read_key()? {
             Some(key) => key,
@@ -180,6 +191,7 @@ impl Store {
     /// # Errors
     /// A file cannot be read or written.
     pub fn delete(&self, name: &str) -> Result<bool, StoreError> {
+        let _lock = self.lock()?;
         let mut records = self.records()?;
         let before = records.len();
         records.retain(|r| r.entry.name != name);
@@ -265,6 +277,30 @@ impl Store {
             Err(e) => return Err(io_error(&path, &e)),
         }
         self.read_key()?.ok_or_else(|| self.missing_key())
+    }
+
+    /// Holds an exclusive `flock` on `<dir>/.lock` until the returned file is dropped. The lock
+    /// is taken before `secrets.json` is read, so no two writers overlap and none loses the other's
+    /// record.
+    fn lock(&self) -> Result<File, StoreError> {
+        self.make_dir()?;
+        let path = self.dir.join(LOCK_FILE);
+        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(StoreError(format!(
+                "{} must not be a symlink",
+                path.display()
+            )));
+        }
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(O_NOFOLLOW)
+            .open(&path)
+            .map_err(|e| io_error(&path, &e))?;
+        file.lock().map_err(|e| io_error(&path, &e))?;
+        Ok(file)
     }
 
     fn make_dir(&self) -> Result<(), StoreError> {

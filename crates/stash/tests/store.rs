@@ -89,7 +89,7 @@ fn put_get_replace_delete_and_list_keep_values_sealed_with_private_modes() {
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names.len(), 3, "{names:?}");
 
     assert_eq!(store.get("deploy_key").unwrap().as_deref(), Some(key_text));
     assert_eq!(
@@ -134,6 +134,33 @@ fn put_get_replace_delete_and_list_keep_values_sealed_with_private_modes() {
         reader.get("github_token").unwrap().as_deref(),
         Some("plain-marker-2")
     );
+}
+
+#[test]
+fn concurrent_puts_keep_every_name() {
+    let scratch = Scratch::new("concurrent");
+    for round in 0..30 {
+        let store = Store::new(scratch.0.join(format!("stash-{round}")));
+        store.put(&secret("seed", "", "value"), 1).unwrap();
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            for name in ["first", "second"] {
+                let store = store.clone();
+                let start = &start;
+                s.spawn(move || {
+                    start.wait();
+                    store.put(&secret(name, "", "value"), 2).unwrap();
+                });
+            }
+        });
+        let names: Vec<String> = store.list().unwrap().into_iter().map(|e| e.name).collect();
+        for name in ["seed", "first", "second"] {
+            assert!(
+                names.iter().any(|n| n == name),
+                "lost update in round {round}: {name} missing from {names:?}"
+            );
+        }
+    }
 }
 
 #[test]
