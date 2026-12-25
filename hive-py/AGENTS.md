@@ -333,8 +333,9 @@ condition could not check (`skipped`) is one stderr line `hive: watchdog: skippe
 (`finished_at`, else `updated_at`, then id) through the index `cards_finished` (`store.ROTATION_INDEXES`), on a
 read-only connection (`store.connect_readonly`), each after its own cursor in the state file (`--state`,
 default `<rotation_log without suffix>.state.json` beside the log, `{"cards": [finish, id], "series_runs": [finish,
-id]}`). Only an applied run moves a cursor, and a card is looked at once (`--reset-cursor` starts over). After
-`--max-seconds` (600) it takes no new card and the cursors stop before the first card it did not finish.
+id]}`). Only an applied run moves a cursor, and a card is looked at once (`--reset-cursor` starts over). It takes final
+cards for the first half of `--max-seconds` (600), the rest is for their checkouts and the series runs, and the cursors
+stop before the first card it did not finish, one whose checkouts it had no time for included (`deadline_hit`).
 
 Before any removal the directory is searched for a `.git` entry at every depth
 (`hidden_checkout`); one the run did not check itself keeps the directory, and the log names its path.

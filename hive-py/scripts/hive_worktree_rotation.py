@@ -27,8 +27,9 @@ file, so no run walks every final card:
     logged.
 
 Anything else is skipped and logged, never forced. A workspace must be a real directory directly in CARDS (no
-symlink, nothing outside it). Nothing runs inside the nightly backup window (03:00-05:00 local). A run stops taking
-new cards after --max-seconds; the cursors then stop before the first card it did not finish. A dry run (the
+symlink, nothing outside it). Nothing runs inside the nightly backup window (03:00-05:00 local). A run walks new cards
+for the first half of --max-seconds and handles their checkouts, then the series runs, until its end; the cursors
+stop before the first card it did not finish, one whose checkouts it had no time for included. A dry run (the
 default, --apply to act) moves no cursor. A card is looked at once: a checkout kept for being dirty is not
 revisited (--reset-cursor starts over from the oldest card).
 
@@ -38,6 +39,7 @@ config keys db, workspaces, rotation_log and owner_tz of --config or HIVE_CONFIG
 """
 import argparse
 from datetime import datetime
+import itertools
 import json
 import os
 from pathlib import Path
@@ -68,6 +70,10 @@ QUIET_TOKENS = ('[NEWS]', '[SERIES-STOPPED]')
 
 class Skip(Exception):
     pass
+
+
+class OutOfTime(Skip):
+    """Not looked at for want of time: its card stays ahead of the cursor for the next run."""
 
 
 def in_window(now, tz, window=WINDOW):
@@ -232,7 +238,7 @@ class Lent:
         if self.found is None:
             self.found = self.scan()
         if self.found is False:
-            raise Skip('scan of clones borrowing objects (alternates) ran out of time')
+            raise OutOfTime('scan of clones borrowing objects (alternates) ran out of time')
         return objects in self.found
 
     def scan(self):
@@ -315,9 +321,11 @@ def free_bytes(path):
 
 
 class Run:
-    def __init__(self, root, out, now, apply, deadline, max_depth):
+    def __init__(self, root, out, now, apply, started, max_seconds, max_depth):
         self.root, self.out, self.now, self.apply = root, out, now, apply
-        self.deadline, self.max_depth = deadline, max_depth
+        self.deadline, self.max_depth = started + max_seconds, max_depth
+        # The checkouts of a batch come after the walk of all its cards: half of the time is theirs.
+        self.walk_until = started + max_seconds / 2
         self.items = []
 
     def log(self, **item):
@@ -330,13 +338,14 @@ class Run:
         return 'removed' if self.apply else 'would-remove'
 
     def cards(self, picked):
-        """Build output and checkouts of a batch of final cards; the cards finished, in batch order."""
+        """Build output and checkouts of a batch of final cards; the cards finished, in batch order: those before the
+        first one whose walk or whose checkouts the time did not reach."""
         found = {}  # cid -> checkouts
-        finished = []
+        taken, late = [], set()
         for cid, _ in picked:
-            if time.monotonic() > self.deadline:
+            if time.monotonic() > self.walk_until:
                 break
-            finished.append(cid)
+            taken.append(cid)
             try:
                 ws = workspace(self.root, cid)
             except Skip as exc:
@@ -357,6 +366,8 @@ class Run:
         for cid, path in todo:
             item = {'card': cid, 'what': 'checkout', 'path': str(path)}
             try:
+                if time.monotonic() > self.deadline:
+                    raise OutOfTime('the run ran out of time')
                 kind, common = inspect(path, lent)
                 item.update(kind=kind, common=str(common))
                 hidden = hidden_checkout(path, own=True)
@@ -366,8 +377,10 @@ class Run:
                     remove(path, kind, common)
                 self.log(**item, action=self.act())
             except (Skip, OSError, subprocess.TimeoutExpired) as exc:
+                if isinstance(exc, OutOfTime):
+                    late.add(cid)
                 self.log(**item, action='skipped', reason=str(exc) or type(exc).__name__)
-        return finished
+        return list(itertools.takewhile(lambda cid: cid not in late, taken))
 
     def build(self, cid, path, around):
         item = {'card': cid, 'what': 'build', 'path': str(path)}
@@ -432,7 +445,7 @@ def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now
     Path(log).parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(log, 'a', encoding='utf-8') as out:
-            run = Run(root, out, now, apply, started + max_seconds, max_depth)
+            run = Run(root, out, now, apply, started, max_seconds, max_depth)
             cards = batch(conn, CARDS_SQL, cursors['cards'], now - min_age_hours * 3600, batch_size)
             done_cards = run.cards(cards)
             series = batch(conn, SERIES_SQL, cursors['series_runs'], now - series_age_hours * 3600, batch_size)
@@ -443,6 +456,7 @@ def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now
            'series_runs': advance(cursors['series_runs'], series, done_series)}
     if apply:
         save_state(state, new)
+    late = len(done_cards) < len(cards) or len(done_series) < len(series)
     items = run.items
     after = free_bytes(root)
 
@@ -454,9 +468,7 @@ def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now
             'build_removed': pick('build', None), 'build_skipped': pick('build', 'skipped'),
             'workspaces_removed': pick('workspace', None), 'workspaces_skipped': pick('workspace', 'skipped'),
             'items': items, 'cursor': new if apply else cursors, 'state': str(state),
-            'more': len(done_cards) < len(cards) or len(done_series) < len(series)
-            or len(cards) == batch_size or len(series) == batch_size,
-            'deadline_hit': len(done_cards) < len(cards) or len(done_series) < len(series),
+            'more': late or len(cards) == batch_size or len(series) == batch_size, 'deadline_hit': late,
             'freed_bytes': after - before if apply and before is not None and after is not None else None,
             'elapsed_s': round(time.monotonic() - started, 1)}
 
@@ -487,7 +499,7 @@ def main(argv=None):
                     help='workspaces of quiet series runs finished this long ago')
     ap.add_argument('--batch', type=int, default=BATCH, help='cards per pass (two passes per run)')
     ap.add_argument('--max-depth', type=int, default=MAX_DEPTH, help='directory levels searched below a card root')
-    ap.add_argument('--max-seconds', type=float, default=MAX_SECONDS, help='take no new card after this long')
+    ap.add_argument('--max-seconds', type=float, default=MAX_SECONDS, help='take no new card after this long (final cards: after half of it)')
     ap.add_argument('--reset-cursor', action='store_true', help='start both passes from the oldest card')
     ap.add_argument('--tz')
     ap.add_argument('--apply', action='store_true', help='remove; default is a dry run')

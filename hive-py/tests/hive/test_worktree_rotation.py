@@ -391,6 +391,51 @@ def test_a_directory_that_cannot_be_listed_is_kept(world, monkeypatch):
         f"cannot look for git checkouts in {build / 'locked'}: Permission denied"]
 
 
+def test_clones_a_run_had_no_time_for_keep_the_cursor_before_their_cards(world, monkeypatch):
+    w = world
+    clones = [w['clone'](f'h_late{n}', finished=OLD + n) for n in range(2)]
+    clock = [0.0]
+    monkeypatch.setattr(rotation.time, 'monotonic', lambda: clock[0])
+    walk = rotation.walk
+
+    def slow(root, *args):
+        clock[0] += 400
+        return walk(root, *args)
+    monkeypatch.setattr(rotation, 'walk', slow)
+
+    res = rotate(w, max_seconds=600)
+
+    assert all(c.exists() for c in clones) and not res['removed']
+    assert res['deadline_hit'] and res['more']
+    assert json.loads(rotation.state_path(w['log']).read_text())['cards'] == rotation.START
+
+    monkeypatch.setattr(rotation, 'walk', walk)
+    res = rotate(w, max_seconds=600)
+    assert paths(res['removed']) == set(clones) and not any(c.exists() for c in clones)
+    assert not res['deadline_hit']
+    assert json.loads(rotation.state_path(w['log']).read_text())['cards'] == [OLD + 1, 'h_late1']
+
+
+def test_half_of_the_time_is_left_for_the_checkouts_of_the_cards_taken(world, monkeypatch):
+    w = world
+    clones = [w['clone'](f'h_late{n}', finished=OLD + n) for n in range(3)]
+    clock = [0.0]
+    monkeypatch.setattr(rotation.time, 'monotonic', lambda: clock[0])
+    walk = rotation.walk
+
+    def slow(root, *args):
+        clock[0] += 40
+        return walk(root, *args)
+    monkeypatch.setattr(rotation, 'walk', slow)
+
+    res = rotate(w, max_seconds=300)  # past 150 s after the walk of no card, so each scan for lenders fits too
+
+    assert paths(res['removed']) == set(clones) and not res['deadline_hit']
+    w['clone']('h_more0', finished=OLD + 10), w['clone']('h_more1', finished=OLD + 11)
+    res = rotate(w, max_seconds=79)
+    assert {i['card'] for i in res['items']} == {'h_more0'} and res['deadline_hit']
+
+
 def test_batches_are_index_ranges(world):
     conn = world['conn']
     for sql in (rotation.CARDS_SQL, rotation.SERIES_SQL):
