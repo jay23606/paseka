@@ -218,6 +218,10 @@ class Dispatcher:
             summary['advanced'] += self.advance()   # a just-finished fast fake/gate may complete in the same tick
             summary['nudged'] = self.nudge_waits()
             summary['published'] = self.publish()
+            # Last, once a tick: a hanging Telegram holds up only what the next tick would do.
+            if sent := reminder.fallback(self):
+                summary['advanced'] += sent
+                summary['published'] += self.publish()
             with store.tx(self.conn):
                 store.meta_set(self.conn, 'dispatcher_tick', summary)
             return summary
@@ -329,7 +333,6 @@ class Dispatcher:
                 if store.cas_card(self.conn, c, 'queued'):
                     store.event(self.conn, c['id'], 'queued')
                     n += 1
-        n += reminder.fallback(self)
         n += self.stop_for_steers()
         n += self.poll_external(now)
         n += self.wake_after_processes()

@@ -222,10 +222,11 @@ card's move to `blocked` with `wait_reason` `reminder`, the event `reminder_due`
   TEXT` makes a claimed one `withdrawn` and cancels its card, sending nothing. The actor (`--by`) is `secretary` or
   `owner_actor`. Each verb holds the dispatcher's lock file; a refusal (not a reminder, not due, wrong state, card no
   longer waiting) is one stderr line and exit 2, a failed send exit 1.
-- The fallback: every tick, a `due` reminder `[reminders] unclaimed_s` (180) after it fell due, or a `claimed` one
+- The fallback: once a tick, after the finished results went to the inbox, a `due` reminder `[reminders] unclaimed_s` (180) after it fell due, or a `claimed` one
   `claim_silence_s` (300) after its claim, is sent with its original text, `[tg_binary, "notify", "--config",
   tg_config]` with the text on stdin; once delivered the secretary gets a `reminder_fallback` event naming the text,
-  why, and the receipt.
+  why, and the receipt. The tick holds the dispatcher's lock meanwhile, so a pass starts no further send once its sends
+  took `reminder.PASS_S` (20 s, or `notify_timeout_s` if less); the next tick goes on, the least tried reminders first.
 - Delivered means a receipt with a message id: the row keeps who sent what and the receipt, the card is `done` with the
   text as its result, and no `task_result` is written. A failed send (any non-zero exit, a timeout after
   `notify_timeout_s`, exit 0 without a receipt) keeps the state, counts an attempt and is retried by the fallback after

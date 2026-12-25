@@ -2,6 +2,7 @@
 head; the secretary claims it, then sends or withdraws it; unclaimed or silent, the hive sends the original text through
 `paseka-tg notify` and tells the secretary. Delivered only with a Telegram receipt."""
 import json
+import time
 
 import pytest
 from fake_delivery import FakeAdapter
@@ -162,6 +163,31 @@ def test_failed_send_is_not_delivered_and_is_retried_on_a_later_tick(hive, tmp_p
     sent = api.get(conn, cid)['reminder_state']
     assert (sent['state'], sent['attempts'], sent['error'], sent['receipt']) == ('delivered', 1, None, receipt(102))
     assert len(events(adapter, 'reminder_fallback')) == 1
+
+
+def test_a_hanging_telegram_holds_a_tick_for_one_send_and_no_reminder_is_passed_over(hive, tmp_path):
+    cfg, conn, d, now, adapter = hive
+    cfg['reminders']['notify_timeout_s'] = 1
+    working = cfg['reminders']['tg_binary']
+    hangs = tmp_path / 'hangs'
+    hangs.write_text('#!/bin/sh\necho call >> "$0.calls"\nexec sleep 60\n')
+    hangs.chmod(0o755)
+    cfg['reminders']['tg_binary'] = str(hangs)
+    spawned = record_spawns(d)
+    ids = [remind(conn, text=f'synthetic {n}') for n in range(4)]
+    at(d, now, START)
+    mk(conn, 'waits for a head')
+    started = time.monotonic()
+    at(d, now, START + 180)
+    assert time.monotonic() - started < 30 and len(spawned) == 1
+    assert len((tmp_path / 'hangs.calls').read_text().splitlines()) == 1
+    for tick in range(1, 4):  # the ones not tried yet come before one that is due again
+        at(d, now, START + 180 + 60 * tick)
+    assert [api.get(conn, cid)['reminder_state']['attempts'] for cid in ids] == [1] * 4
+    cfg['reminders'].update(tg_binary=working, notify_timeout_s=90)
+    at(d, now, START + 600)
+    assert sorted(c['stdin'] for c in tg_calls(tmp_path)) == [f'synthetic {n}' for n in range(4)]
+    assert len(events(adapter, 'reminder_fallback')) == 4
 
 
 def test_reminder_failing_max_attempts_blocks_the_card_and_tells_the_secretary(hive, tmp_path):
