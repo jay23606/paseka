@@ -70,8 +70,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   empty list. The one table of topics is `src/topics.rs`.
   The pages People (`#/people`) and a person's card (`#/people/<id>`) are `people.js`, which gets from `app.js` what the
   pages share; their behaviour is in ADR-0130 section 5. They show the mark only as the garden last said it, an
-  `unconfirmed` value only in its own fold, a refusal never as an empty list or card, every text as text and only an
-  `https` source as a link.
+  `unconfirmed` attribute's value and `others` only in its own fold, a refusal never as an empty list or card, every
+  text as text and only an `https` source as a link.
 - **Who an id or a name is** comes only from the garden, never from a guess here: `who::Garden` asks C7 `people_now` and
   `people_named` for a whole answer at once, all its calls within `who::WAIT`. Goals and day summaries stay whole
   without it and say so in `people_refusal`; `GET /api/people/<id>/goals` answers its refusal.

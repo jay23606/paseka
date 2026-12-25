@@ -128,10 +128,12 @@ known now, each value with its source and the day a source last said it, and the
 person, which lead to Goals. Below, folded and counted, are:
 
 - all facts, current, upcoming and past, each with its dates and source;
-- other versions of a value that has more than one;
+- other versions of a confirmed value that has more than one;
 - open contradictions with their reason;
-- "Not confirmed for long": values no source has said for over two years. They stand only there, not
-  among what is known now nor in the list of current facts, which says how many it leaves out.
+- "Not confirmed for long": values no source has said for over two years, each with its other versions
+  under it. All of these stand only there, not among what is known now nor in the list of current facts,
+  which says how many it leaves out. When the server gave only a part of the values, that list says that
+  some of its facts may belong here.
 
 A source is a link only when it is an `https://` address. The card changes no fact. What is missing
 (a summary, facts, goals) is said in words, and so is a list the server cut. When the garden is off or

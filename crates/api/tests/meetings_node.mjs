@@ -3,7 +3,7 @@
 // usage: node meetings_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, refusal, runTests, shell } from './dom.mjs';
+import { held, openClient, refusal, runTests, shell } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const MEETINGS = '/api/days/' + TODAY + '/meetings';
@@ -35,8 +35,8 @@ const answering = function (answer) { return function () { return answer; }; };
 
 const tests = {
   async 'the page is drawn while the meetings are out, and opening it again asks nothing more'() {
-    let release;
-    const c = await open(function () { return new Promise(function (resolve) { release = resolve; }); });
+    const wait = held();
+    const c = await open(function () { return wait.answer; });
     const drawn = function () {
       assert.deepEqual(c.said(), ['Loading…']);
       assert.equal(c.main.querySelectorAll('li.today-goal').length, 1);
@@ -48,7 +48,7 @@ const tests = {
     await c.go('#/');
     drawn();
     assert.equal(c.asked(), 1);
-    release(connected([meeting(TODAY + ' 09:00', TODAY + ' 10:00')]));
+    wait.release(connected([meeting(TODAY + ' 09:00', TODAY + ' 10:00')]));
     await c.settle();
     assert.deepEqual(c.items(), [['09:00–10:00', 'Review']]);
     await c.go('#/');
@@ -70,11 +70,11 @@ const tests = {
     assert.deepEqual(c.said(), ['The meetings did not load: the calendar did not answer in time']);
     await c.pressIn(c.box(), 'Try again');
     assert.deepEqual(c.said(), ['The meetings did not load: the calendar did not answer in time']);
-    let release;
-    answer = new Promise(function (resolve) { release = resolve; });
+    const wait = held();
+    answer = wait.answer;
     await c.pressIn(c.box(), 'Try again');
     assert.deepEqual([c.said(), c.box().querySelector('button')], [['Loading…'], null]);
-    release(connected([]));
+    wait.release(connected([]));
     await c.settle();
     assert.deepEqual([c.said(), c.asked()], [['No meetings today.'], 3]);
   },

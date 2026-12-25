@@ -162,6 +162,10 @@ window.PasekaPeople = function (app) {
         V.clear(found);
         found.appendChild(box);
       };
+      // A star has one button, which a list that is no longer the newest must not take from the one shown.
+      const whileNewest = function (draw) {
+        return function (answer, retry) { return box === newest ? draw(answer, retry) : null; };
+      };
       const read = function () {
         // A person whose mark was cleared may have moved behind the people read so far, and others up by one each.
         seen = Math.max(0, seen - cleared);
@@ -181,20 +185,20 @@ window.PasekaPeople = function (app) {
           list.appendChild(tile(person, mark));
         });
         seen += page.people.length;
-        if (box === newest) said.textContent = !page.total ? '' : page.more ? t('people_shown', { k: known.size, n: page.total }) : t('people_total', { n: page.total });
-        return page.more ? moreButton(function () { app.fillBox(next, read, add, failure('people_failed'), true); }) : null;
+        said.textContent = !page.total ? '' : page.more ? t('people_shown', { k: known.size, n: page.total }) : t('people_total', { n: page.total });
+        return page.more ? moreButton(function () { app.fillBox(next, read, whileNewest(add), whileNewest(failure('people_failed')), true); }) : null;
       };
       newest = box;
       said.textContent = t('loading');
-      app.fillBox(box, function () { return read().finally(place); }, function (page) {
+      app.fillBox(box, function () { return read().finally(place); }, whileNewest(function (page) {
         const more = add(page);
         if (!page.people.length) return h('p.empty', { text: q ? t('people_none_found', { q: q }) : t('people_none') });
         V.append(next, more);
         return [list, next];
-      }, function (err, retry) {
-        if (box === newest) said.textContent = '';
+      }), whileNewest(function (err, retry) {
+        said.textContent = '';
         return failure('people_failed')(err, retry);
-      });
+      }));
     };
 
     const search = function () {
@@ -275,22 +279,36 @@ window.PasekaPeople = function (app) {
     return fold.el;
   }
 
-  // One part of the facts in pages, `count` of them by the card; those of the ids `apart` stand elsewhere on the card.
-  function factsPart(id, part, count, apart) {
-    const number = h('span.h2-note', { text: ' ' + (count - apart.length) });
+  // The attributes of `person` by whether the garden confirms them. An unconfirmed one takes all its facts with it, the
+  // value and the others: `apart` holds their ids, and `unsure` says that the server's cut may have left out some.
+  function byConfirmation(person) {
+    const unconfirmed = person.attributes.filter(function (item) { return item.unconfirmed; });
+    return {
+      confirmed: person.attributes.filter(function (item) { return !item.unconfirmed; }),
+      unconfirmed: unconfirmed,
+      apart: new Set(unconfirmed.flatMap(function (item) { return [item.fact.fact_id].concat(item.others); })),
+      unsure: person.attributes_cut || unconfirmed.some(function (item) { return item.others_cut; }),
+    };
+  }
+
+  // One part of the facts in pages, `count` of them by the card; those of the ids `apart` stand elsewhere on the card,
+  // and `unsure` says that more of them may be here.
+  function factsPart(id, part, count, apart, unsure) {
+    const number = h('span.h2-note', { text: ' ' + (count - apart.size) });
     const list = h('ul.person-list');
     const next = h('div.facts-next');
     let seen = 0;
     const read = function () { return api('GET', factsPath(id, part, seen, PAGE)); };
     const add = function (page) {
-      V.append(list, listed(page, 'facts').facts.filter(function (fact) { return apart.indexOf(fact.fact_id) < 0; }).map(factItem));
+      V.append(list, listed(page, 'facts').facts.filter(function (fact) { return !apart.has(fact.fact_id); }).map(factItem));
       seen += page.facts.length;
-      number.textContent = ' ' + (page.total - apart.length);
+      number.textContent = ' ' + (page.total - apart.size);
       return page.more ? moreButton(function () { app.fillBox(next, read, add, failure('person_facts_failed'), true); }) : null;
     };
     app.fillBox(next, read, add, failure('person_facts_failed'));
     return h('section.facts-' + part, null, h('h3.h3', null, t('person_facts_' + part), number), list, next,
-      apart.length ? h('p.small.muted', { text: t('person_facts_apart', { n: apart.length }) }) : null);
+      apart.size ? h('p.small.muted', { text: t('person_facts_apart', { n: apart.size }) }) : null,
+      unsure ? h('p.small.muted', { text: t('person_facts_unsure') }) : null);
   }
 
   // The current facts of `ids` by id, read page by page until all are found.
@@ -302,41 +320,63 @@ window.PasekaPeople = function (app) {
         return page.more && ids.some(function (x) { return !found[x]; }) ? read(offset + page.facts.length) : found;
       });
     };
-    return read(0);
+    return ids.length ? read(0) : Promise.resolve(found);
   }
 
-  // The other facts of each attribute that has them; one the garden no longer lists as current is only counted.
-  function versionsShown(attributes, found) {
-    return attributes.map(function (item) {
-      const facts = item.others.map(function (x) { return found[x]; }).filter(Boolean);
-      const gone = item.others.length - facts.length;
-      return h('section', null, h('h3.h3', { text: attributeName(item.attribute) }), h('ul.person-list', null, facts.map(factItem)),
-        gone ? h('p.small.muted', { text: t('person_versions_gone', { n: gone }) }) : null, cutNote(item.others_cut));
+  function hasVersions(item) { return item.others.length || item.others_cut; }
+
+  function versionIds(attributes) { return attributes.flatMap(function (item) { return item.others; }); }
+
+  // The other facts of the attribute `item`; one the garden no longer lists as current is only counted.
+  function versionsOf(item, found) {
+    const facts = item.others.map(function (x) { return found[x]; }).filter(Boolean);
+    const gone = item.others.length - facts.length;
+    return [facts.length ? h('ul.person-list', null, facts.map(factItem)) : null,
+      gone ? h('p.small.muted', { text: t('person_versions_gone', { n: gone }) }) : null, cutNote(item.others_cut)];
+  }
+
+  // The `unconfirmed` attributes of the person `id`, each value with its other versions under it once they are read.
+  function unconfirmedShown(id, unconfirmed) {
+    const more = h('div');
+    const items = unconfirmed.map(function (item) {
+      const el = valueItem(item);
+      const under = h('div.person-under');
+      el.appendChild(under);
+      return { item: item, el: el, under: under };
     });
+    const many = items.filter(function (x) { return hasVersions(x.item); });
+    if (many.length) {
+      app.fillBox(more, function () { return factsById(id, versionIds(unconfirmed)); }, function (found) {
+        many.forEach(function (x) { V.append(x.under, [h('p.small', { text: t('person_versions_under') }), versionsOf(x.item, found)]); });
+        return null;
+      }, failure('person_facts_failed'));
+    }
+    return [h('ul.person-list', null, items.map(function (x) { return x.el; })), more];
   }
 
-  function folds(person, unconfirmed) {
-    const apart = unconfirmed.map(function (item) { return item.fact.fact_id; });
-    const facts = person.current - apart.length + person.upcoming + person.past;
-    const many = person.attributes.filter(function (item) { return item.others.length || item.others_cut; });
-    const ids = many.reduce(function (all, item) { return all.concat(item.others); }, []);
+  function folds(person, known) {
+    const facts = person.current - known.apart.size + person.upcoming + person.past;
+    const many = known.confirmed.filter(hasVersions);
+    const ids = versionIds(many);
     const conflicts = person.contradictions;
     return h('div.person-folds', null,
       facts > 0 ? folded(t('person_facts'), '.person-facts', countText(facts), function (box) {
         V.append(box, [
-          person.current ? factsPart(person.entity, 'current', person.current, apart) : null,
-          person.upcoming ? factsPart(person.entity, 'upcoming', person.upcoming, []) : null,
-          person.past ? factsPart(person.entity, 'past', person.past, []) : null,
+          person.current ? factsPart(person.entity, 'current', person.current, known.apart, known.unsure) : null,
+          person.upcoming ? factsPart(person.entity, 'upcoming', person.upcoming, new Set(), false) : null,
+          person.past ? factsPart(person.entity, 'past', person.past, new Set(), false) : null,
         ]);
       }) : null,
       many.length ? folded(t('person_versions'), '.person-versions', countText(ids.length, person.attributes_cut || many.some(function (item) { return item.others_cut; })), function (box) {
-        app.fillBox(box, function () { return factsById(person.entity, ids); }, function (found) { return versionsShown(many, found); }, failure('person_facts_failed'));
+        app.fillBox(box, function () { return factsById(person.entity, ids); }, function (found) {
+          return many.map(function (item) { return h('section', null, h('h3.h3', { text: attributeName(item.attribute) }), versionsOf(item, found)); });
+        }, failure('person_facts_failed'));
       }) : null,
       conflicts.length || person.contradictions_cut ? folded(t('person_conflicts'), '.person-conflicts', countText(conflicts.length, person.contradictions_cut), function (box) {
         V.append(box, [h('ul.person-list', null, conflicts.map(conflictItem)), cutNote(person.contradictions_cut)]);
       }) : null,
-      unconfirmed.length ? folded(t('person_unconfirmed'), '.person-unconfirmed', countText(unconfirmed.length, person.attributes_cut), function (box) {
-        V.append(box, [h('p.small.muted', { text: t('person_unconfirmed_note') }), h('ul.person-list', null, unconfirmed.map(valueItem)), cutNote(person.attributes_cut)]);
+      known.unconfirmed.length ? folded(t('person_unconfirmed'), '.person-unconfirmed', countText(known.apart.size, known.unsure), function (box) {
+        V.append(box, [h('p.small.muted', { text: t('person_unconfirmed_note') }), unconfirmedShown(person.entity, known.unconfirmed), cutNote(person.attributes_cut)]);
       }) : null);
   }
 
@@ -358,8 +398,7 @@ window.PasekaPeople = function (app) {
     }, function (person) {
       listed(person, 'attributes');
       const mark = star(person, function () {});
-      const current = person.attributes.filter(function (item) { return !item.unconfirmed; });
-      const unconfirmed = person.attributes.filter(function (item) { return item.unconfirmed; });
+      const known = byConfirmation(person);
       head.classList.add('has-link');
       head.querySelector('.h1').textContent = person.name;
       head.appendChild(mark.button);
@@ -368,12 +407,12 @@ window.PasekaPeople = function (app) {
       V.append(summary, person.summary ? [h('p.person-text', { text: summaryText(person.summary) }),
         h('p.small.muted', { text: t('person_written', { t: dayOf(written) + ', ' + V.timeOf(written) }) })] : h('p.empty', { text: t('person_summary_none') }));
       const values = app.block(t('person_values'), '.person-values');
-      V.append(values, [current.length ? V.fold(h('ul.person-list'), current.map(valueItem), SHOWN)
+      V.append(values, [known.confirmed.length ? V.fold(h('ul.person-list'), known.confirmed.map(valueItem), SHOWN)
         : h('p.empty', { text: t(person.current + person.upcoming + person.past ? 'person_values_none' : 'person_facts_none') }), cutNote(person.attributes_cut)]);
       return [mark.note,
         person.aliases.length ? h('p.small.muted.person-aliases', { text: t('person_aliases', { a: person.aliases.join(', ') }) + (person.aliases_cut ? ' ' + t('person_cut') : '') }) : null,
         h('div.cols', null, h('div.col', null, summary, values), h('div.col', null, goals)),
-        folds(person, unconfirmed)];
+        folds(person, known)];
     }, failure('person_failed'));
   }
 

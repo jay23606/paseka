@@ -3,7 +3,7 @@
 // usage: node people_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, refusal, runTests, shell, texts, withAttr } from './dom.mjs';
+import { goal, held, lost, openClient, refusal, runTests, shell, texts, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const TYPED_MS = 300;
@@ -21,21 +21,21 @@ const summary = function (...said) {
 const person = function (entity, name, more) {
   return Object.assign({ entity, name, aliases: [], owner: false, important: false, current: [], past: [], upcoming: [], attributes: [], contradictions: [] }, more);
 };
-const goal = function (id, state, gist, more) { return Object.assign({ id, state, gist, done_when: 'c', links: [], revision: 1, created_at: 1 }, more); };
 
 const CITY = fact('f1', 'Bob lives in Sampleton.', { source_ref: 'https://example.invalid/bob' });
 const JOB = fact('f2', 'Bob repairs clocks.', { source_ref: 'javascript:alert(1)' });
 const PHONE = fact('f3', 'Bob has a synthetic phone.');
 const OLD_CITY = fact('f4', 'Bob lives in Exampleville.');
+const OLD_PHONE = fact('f5', 'Bob has an older synthetic phone.');
 
 const FULL = function () {
   return person('bob', 'Bob Sample', {
     aliases: ['Bobby'], important: true, merged: ['bob-old'],
     summary: summary('Bob is a clockmaker.', 'He lives in Sampleton.'),
-    current: [CITY, JOB, PHONE, OLD_CITY],
+    current: [CITY, JOB, PHONE, OLD_CITY, OLD_PHONE],
     upcoming: [fact('u1', 'Bob moves in spring.', { valid_from_local: '2030-04-01 00:00' })],
     past: [fact('p1', 'Bob studied in Testburg.', { valid_from_local: '2010-09-01 00:00', valid_to_local: '2015-06-30 00:00' })],
-    attributes: [value('city', CITY, { others: ['f4', 'gone'] }), value('current_job', JOB), value('phone', PHONE, { unconfirmed: true, stated_local: '2026-05-05 09:00' })],
+    attributes: [value('city', CITY, { others: ['f4', 'gone'] }), value('current_job', JOB), value('phone', PHONE, { unconfirmed: true, others: ['f5'], stated_local: '2026-05-05 09:00' })],
     contradictions: [{
       proposal_id: 'p', reason: 'contradiction', candidate: { fact: 'Bob lives in Mocktown.', source_ref: 'msg:51', valid_from_local: '2030-01-02 00:00' },
       conflicts_with: 'f1', conflicting_fact: CITY.fact, queued_at: 1, queued_local: '2030-01-10 04:00', note: 'two cities at once',
@@ -79,7 +79,6 @@ async function open(hash, people, on) {
     const apply = function () { return garden(method, target, body); };
     return (on && on(method, target, apply)) || apply();
   });
-  client.asked = function (start) { return client.requests.map(function (r) { return r[1]; }).filter(function (x) { return x.startsWith(start); }); };
   client.names = function () { return texts(client.main.querySelectorAll('a.fn-open')); };
   client.said = function () { return client.main.querySelector('p.people-said').textContent; };
   client.type = function (text) { const input = client.main.querySelector('input'); input.value = text; input.dispatch('input'); };
@@ -97,15 +96,24 @@ function starOf(root) {
 }
 async function pressStar(c, root) { root.querySelector('button.star').click(); await c.settle(); }
 
-const lost = function () { return Promise.reject(new Error('lost')); };
-const held = function () { let release; const answer = new Promise(function (resolve) { release = resolve; }); return { answer, release }; };
+// The page People whose searches wait: `waits[q].release(answer)` lets that of `q` through, or gives it `answer`.
+async function searching(people) {
+  const waits = {};
+  const c = await open('#/people', people, function (method, target, apply) {
+    const q = /&q=(\w+)$/.exec(target);
+    if (!q) return null;
+    waits[q[1]] = held();
+    return waits[q[1]].answer.then(function (answer) { return answer || apply(); });
+  });
+  return { c, waits };
+}
 const crowd = function (n) { return Array.from({ length: n }, function (x, i) { return person('p' + i, 'Person ' + i); }); };
 const LIST = '/api/people?limit=50&offset=0';
 
 const tests = {
   async 'People lists the tiles in the server\'s order with name, summary and star'() {
     const c = await open('#/people', [BARE(), FULL()]);
-    assert.deepEqual(c.asked('/api/people'), [LIST]);
+    assert.deepEqual(c.targets('/api/people'), [LIST]);
     assert.equal(withAttr(c.nav, 'aria-current', 'page')[0].textContent, 'People');
     assert.deepEqual([c.names(), c.said()], [['Bob Sample', 'Ann Bare'], '2 people']);
     assert.deepEqual(['bob', 'ann/b c%'].map(function (id) { return texts(c.tile(id).querySelectorAll('p.person-lines')); }), [['Bob is a clockmaker. He lives in Sampleton.'], []]);
@@ -117,9 +125,9 @@ const tests = {
   async 'typing asks once it pauses, keeps the search in the address and finds an alias'() {
     const c = await open('#/people', [BARE(), FULL()]);
     for (const text of ['b', 'bo', 'bob', 'bobby']) { c.type(text); await c.pass(TYPED_MS - 1); }
-    assert.equal(c.asked('/api/people').length, 1);
+    assert.equal(c.targets('/api/people').length, 1);
     await c.pass(1);
-    assert.deepEqual(c.asked('/api/people').slice(1), [LIST + '&q=bobby']);
+    assert.deepEqual(c.targets('/api/people').slice(1), [LIST + '&q=bobby']);
     assert.deepEqual([c.names(), c.window.location.hash], [['Bob Sample'], '#/people?q=bobby']);
     await c.go('#/people?q=nobody%20%26%20co');
     assert.equal(c.main.querySelector('input').value, 'nobody & co');
@@ -127,17 +135,11 @@ const tests = {
     c.type('late');
     await c.go('#/goals');
     await c.pass(TYPED_MS);
-    assert.deepEqual([c.window.location.hash, c.asked(LIST + '&q=late')], ['#/goals', []]);
+    assert.deepEqual([c.window.location.hash, c.targets(LIST + '&q=late')], ['#/goals', []]);
   },
 
   async 'an older answer never replaces a newer one'() {
-    const waits = {};
-    const c = await open('#/people', [BARE(), FULL()], function (method, target, apply) {
-      const q = /&q=(\w+)$/.exec(target);
-      if (!q) return null;
-      waits[q[1]] = held();
-      return waits[q[1]].answer.then(function (failing) { return failing || apply(); });
-    });
+    const { c, waits } = await searching([BARE(), FULL()]);
     await c.search('ann');
     await c.search('bob');
     assert.deepEqual(c.names(), ['Bob Sample', 'Ann Bare'], 'the shown list stays until the newest answer');
@@ -154,6 +156,18 @@ const tests = {
     waits.ann.release(refusal(503, 'busy', 'too late'));
     await c.settle();
     assert.deepEqual([c.names(), c.main.querySelector('div.read-failed')], [['Bob Sample'], null]);
+  },
+
+  async 'an older answer leaves alone a star pressed after the newer one was drawn'() {
+    const { c, waits } = await searching([FULL()]);
+    await c.search('bob');
+    await c.search('bobby');
+    waits.bobby.release();
+    await c.settle();
+    await pressStar(c, c.tile('bob'));
+    waits.bob.release();
+    await c.settle();
+    assert.deepEqual(starOf(c.tile('bob')), ['false', false, true, '']);
   },
 
   async 'further pages load on demand, each person once, also after a mark was cleared'() {
@@ -187,7 +201,7 @@ const tests = {
         wait.release();
         await c.settle();
         assert.deepEqual(starOf(find(c)), [after, false, true, ''], hash);
-        assert.deepEqual(c.requests.filter(function (r) { return r[0] === 'POST'; }).slice(-1), [['POST', '/api/people/bob/important', { important: after === 'true' }]]);
+        assert.deepEqual(c.requests.slice(-1), [['POST', '/api/people/bob/important', { important: after === 'true' }]]);
         wait = held();
       }
     }
@@ -240,16 +254,16 @@ const tests = {
     const goals = c.main.querySelector('section.person-goals');
     assert.deepEqual(texts(goals.querySelectorAll('li.aim')), ['The clock is repairedtodayDue Tue, Jan 15Next step: send the clock']);
     assert.equal(goals.querySelector('a').getAttribute('href'), '#/goals');
-    assert.deepEqual(c.asked('/api/people/bob/facts'), [], 'the facts wait for their fold');
+    assert.deepEqual(c.targets('/api/people/bob/facts'), [], 'the facts wait for their fold');
   },
 
   async 'the folds hold all facts, other versions, contradictions and what is not confirmed, each with its count'() {
     const c = await open('#/people/bob', [FULL()]);
     const counts = c.main.querySelectorAll('details.blk-fold').map(function (d) { return texts(d.querySelector('summary').children); });
-    assert.deepEqual(counts, [['All facts', '5'], ['Other versions of a value', '2'], ['Open contradictions', '1'], ['Not confirmed for long', '1']]);
+    assert.deepEqual(counts, [['All facts', '5'], ['Other versions of a value', '2'], ['Open contradictions', '1'], ['Not confirmed for long', '2']]);
     const facts = await c.unfold('facts');
     assert.deepEqual(['current', 'upcoming', 'past'].map(function (part) { return texts(facts.querySelector('section.facts-' + part).children); }), [
-      ['Current 3', 'Bob lives in Sampleton.from Fri, Mar 2 2029 · https://example.invalid/bobBob repairs clocks.from Fri, Mar 2 2029 · javascript:alert(1)Bob lives in Exampleville.from Fri, Mar 2 2029 · msg:f4', '', '1 more is under “Not confirmed for long”.'],
+      ['Current 3', 'Bob lives in Sampleton.from Fri, Mar 2 2029 · https://example.invalid/bobBob repairs clocks.from Fri, Mar 2 2029 · javascript:alert(1)Bob lives in Exampleville.from Fri, Mar 2 2029 · msg:f4', '', '2 more are under “Not confirmed for long”.'],
       ['Upcoming 1', 'Bob moves in spring.from Mon, Apr 1 · msg:u1', ''],
       ['Past 1', 'Bob studied in Testburg.Wed, Sep 1 2010 – Tue, Jun 30 2015 · msg:p1', ''],
     ]);
@@ -257,15 +271,16 @@ const tests = {
     assert.equal((await c.unfold('conflicts')).querySelector('div.fold-body').textContent,
       'New: Bob lives in Mocktown.from Wed, Jan 2 · msg:51The garden holds: Bob lives in Sampleton.Reason: two cities at onceWaits for a decision since Thu, Jan 10');
     const old = await c.unfold('unconfirmed');
-    assert.ok(old.textContent.includes('PhoneBob has a synthetic phone.as of Tue, May 5 2026 · msg:f3'));
-    assert.equal(c.main.textContent.split(PHONE.fact).length, 2, 'the unconfirmed value stands only in its fold');
+    assert.equal(old.querySelector('ul.person-list').textContent,
+      'PhoneBob has a synthetic phone.as of Tue, May 5 2026 · msg:f3Other versions:Bob has an older synthetic phone.from Fri, Mar 2 2029 · msg:f5');
+    for (const said of [PHONE, OLD_PHONE]) assert.equal(c.main.textContent.split(said.fact).length, 2, 'stands only in its fold: ' + said.fact);
     const buttons = c.main.querySelectorAll('button').filter(function (b) { return !b.classList.contains('star'); });
     assert.deepEqual([buttons, c.main.querySelectorAll('input')], [[], []], 'a fact has no control');
   },
 
   async 'facts load page by page, and a version is found on a later page'() {
     const bob = FULL();
-    bob.current = Array.from({ length: 249 }, function (x, i) { return fact('n' + i, 'Synthetic fact ' + i); }).concat([OLD_CITY, CITY, PHONE]);
+    bob.current = Array.from({ length: 249 }, function (x, i) { return fact('n' + i, 'Synthetic fact ' + i); }).concat([OLD_CITY, CITY, PHONE, OLD_PHONE]);
     const c = await open('#/people/bob', [bob]);
     const part = (await c.unfold('facts')).querySelector('section.facts-current');
     const shown = function () { return part.querySelectorAll('li').length; };
@@ -273,6 +288,11 @@ const tests = {
     await c.pressIn(part, 'Show more');
     assert.equal(shown(), 100);
     assert.ok((await c.unfold('versions')).textContent.includes(OLD_CITY.fact));
+    assert.ok((await c.unfold('unconfirmed')).textContent.includes(OLD_PHONE.fact));
+    for (let i = 0; i < 4; i++) await c.pressIn(part, 'Show more');
+    assert.deepEqual([shown(), part.querySelector('h3').textContent, part.querySelector('button')], [251, 'Current 251', null]);
+    assert.ok(part.textContent.includes(OLD_CITY.fact));
+    for (const said of [PHONE, OLD_PHONE]) assert.ok(!part.textContent.includes(said.fact), said.fact);
   },
 
   async 'a card with nothing has words for it, at an id of any characters'() {
@@ -310,6 +330,25 @@ const tests = {
       const fold = await c.unfold(name);
       assert.ok(fold.textContent.endsWith(CUT), name);
       assert.match(fold.querySelector('span.bcol-count').textContent, /^\d\+$/, name);
+    }
+  },
+
+  async 'the current facts may hold unconfirmed ones when the server cut the values or their versions'() {
+    const UNSURE = 'Some of these may not have been confirmed for long: the server gave only a part of the values.';
+    for (const [cut, unsure] of [
+      [function (card) { card.attributes_cut = true; card.attributes.pop(); }, true],
+      [function (card) { card.attributes[2].others_cut = true; }, true],
+      [function (card) { card.attributes[0].others_cut = true; }, false],
+    ]) {
+      const c = await open('#/people/bob', [FULL()], function (method, target, apply) {
+        if (target !== '/api/people/bob') return null;
+        const answer = apply();
+        cut(answer.body);
+        return answer;
+      });
+      const facts = await c.unfold('facts');
+      assert.equal(facts.querySelector('section.facts-current').textContent.endsWith(UNSURE), unsure, cut.toString());
+      assert.equal(facts.textContent.split(UNSURE).length, unsure ? 2 : 1, 'said once');
     }
   },
 
@@ -355,6 +394,7 @@ const tests = {
     await failure('/goals', none, function () { return c.main.querySelector('section.person-goals'); }, 'The goals', 'The clock is repaired');
     await failure('part=past', function () { return c.unfold('facts'); }, function () { return c.main.querySelector('section.facts-past'); }, 'The facts', 'Bob studied in Testburg.');
     await failure('part=current', function () { return c.unfold('versions'); }, function () { return c.fold('versions'); }, 'The facts', OLD_CITY.fact);
+    await failure('part=current', function () { return c.unfold('unconfirmed'); }, function () { return c.fold('unconfirmed'); }, 'The facts', OLD_PHONE.fact);
   },
 
   async 'markup in names, summaries, facts, sources and goals is text'() {

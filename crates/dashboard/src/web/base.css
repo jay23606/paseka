@@ -597,6 +597,7 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .person-list > li { padding: 8px 0; border-top: 1px solid var(--line); }
 .person-list > li:first-child { padding-top: 0; border-top: 0; }
 .facts-next { margin-top: 6px; }
+.person-under:not(:empty) { margin: 6px 0 0 12px; }
 
 /* ---------- the calendar and the day page (ADR-0187) ---------- */
 /* A day's state: met green, missed amber, no data grey; an open day, today and later days plain. */

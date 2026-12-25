@@ -102,6 +102,21 @@ export function stat(value, unit, state = 'unknown', target = null, note) { retu
 // The API's answer that refuses a request.
 export function refusal(status, code, message) { return { status, body: { refusal: { code, message } } }; }
 
+// The answer of a connection that is lost.
+export function lost() { return Promise.reject(new Error('lost')); }
+
+// An `answer` that waits for `release(value)`.
+export function held() {
+  let release;
+  const answer = new Promise(function (resolve) { release = resolve; });
+  return { answer, release };
+}
+
+// A goal of `/api/goals`, changed by `more`.
+export function goal(id, state, gist, more) {
+  return Object.assign({ id, state, gist, done_when: 'condition ' + id, links: [], revision: 1, created_at: 1893000000 + id, journal: [] }, more);
+}
+
 // The answers every page asks for, on the logical day `today` with `plugins`, by path.
 export function shell(today, plugins = []) {
   const settings = { today };
@@ -131,7 +146,7 @@ export function loadClient(dir, window) {
 
 // The client of `dir` opened at `hash` in English. `answer(method, target, body)` gives `{status, body}`, a promise of
 // it, or a rejected promise for a lost connection; `target` is the path with its query less `lang`. `requests` holds
-// each request as `[method, target, body]`; a timer fires only once `pass(ms)` has moved the page's clock over it.
+// each request as `[method, target, body]`, `targets(start)` the targets that begin with `start`; a timer fires only once `pass(ms)` has moved the page's clock over it.
 export async function openClient(dir, hash, answer) {
   const document = makeDocument();
   document.documentElement.setAttribute('lang', 'en');
@@ -172,6 +187,7 @@ export async function openClient(dir, hash, answer) {
   await settle();
   return {
     window, requests, settle,
+    targets: function (start) { return requests.map(function (r) { return r[1]; }).filter(function (x) { return x.startsWith(start); }); },
     main: document.getElementById('main'),
     nav: document.getElementById('nav'),
     pass: async function (ms) {

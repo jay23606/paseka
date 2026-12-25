@@ -199,16 +199,18 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   older goals are not shown, and a failed read is shown as such with a retry, never as an empty list.
 - People (`#/people`) is a tile per person of `GET /api/people` in the garden's order, 50 a page, the next one on
   demand, with the total. The search goes to the server 300 ms after the last key, and only the newest search's
-  answer is shown. The star posts `important` and is locked until the garden has said the mark: the accepted
+  answer is drawn. The star posts `important` and is locked until the garden has said the mark: the accepted
   answer's, or after a refusal or a lost answer the one of a new `GET /api/people/<id>`, with words beside the star.
   A tile keeps its place until the list is read again; after a cleared mark the next page starts as many people
   earlier as marks were cleared, each person shown once, so that nobody is skipped.
 - A person's card (`#/people/<id>`, `<id>` percent-encoded, also one merged away) shows the summary with
   `written_local`, the attributes that are not `unconfirmed` with `stated_local`, and the goals of
   `GET /api/people/<id>/goals`, one list per live state as on Goals, each linked to `#/goals`. Under them are folds with
-  their counts: the facts by part, 50 a page, read when the fold opens; the `others` of the attributes, their texts
-  found in the pages of `current`; the contradictions with the judge's `note`, else the words of `reason`; and the
-  `unconfirmed` attributes, whose facts the list of current facts leaves out with their number.
+  their counts: the facts by part, 50 a page, read when the fold opens; the `others` of the confirmed attributes, their
+  texts found in the pages of `current`; the contradictions with the judge's `note`, else the words of `reason`; and the
+  `unconfirmed` attributes, each with its `others` under it. An `unconfirmed` attribute's value and all its `others`
+  count as unconfirmed, as for the summaries (ADR-0199 section 7): the list of current facts leaves them out with their
+  number, and says that it may hold more of them when `attributes` or the `others` of such an attribute are cut.
   Every `_cut` flag is said. The page changes no fact.
 - On both, a failed read says its reason, whole or for its part alone, and offers a retry unless the refusal is
   one that stays (`not_configured`, `not_found`, `invalid`, `invalid_request`, `unknown_method`, `forbidden`).
