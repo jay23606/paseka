@@ -78,6 +78,7 @@ fn request(entity: &str, checked: &[&str], findings: Vec<c7::CardFinding>) -> c7
         judge: "scripted card-v1".into(),
         checked: checked.iter().map(|&s| s.to_owned()).collect(),
         findings,
+        homes: None,
     }
 }
 
@@ -470,4 +471,128 @@ fn a_mixed_card_asks_about_three_facts_at_most() {
     let first = outcomes[0].question_id.unwrap();
     answer(&mut g, first, c7::CardAnswerKind::Both, None).unwrap();
     assert_eq!(asked(&g).1, 2, "an answer brings no fourth question");
+}
+
+/// Bob with three open places of residence, as a correction of the dates of imported chats left
+/// them: Antalya told twice in 2023 and Tbilisi in 2024. The store itself ends a value when the
+/// next one of its attribute is written, so the rows are opened again by hand.
+fn three_homes() -> Garden {
+    let mut store = people_store(&[("p-bob", "Bob"), ("p-pia", "Pia")]);
+    store.keep_owner("Ada Example", &[]).unwrap();
+    let home = |id: &str, text: &str, at| attributed("home_city", said(id, "p-bob", text, at));
+    store
+        .insert_facts(&[
+            home("f-ant1", "Bob lives in Antalya.", T0),
+            home("f-ant2", "Bob has lived in Antalya since the spring.", T0),
+            home("f-tbi", "Bob was in Tbilisi.", T0 + 300 * DAY),
+        ])
+        .unwrap();
+    store
+        .conn()
+        .execute_batch(
+            "UPDATE facts SET superseded_at = NULL, superseded_by = NULL;
+             DELETE FROM fact_sources WHERE fact LIKE '%~%';
+             DELETE FROM facts WHERE id LIKE '%~%';",
+        )
+        .unwrap();
+    lexical(store)
+}
+
+const LATER: i64 = T0 + 400 * DAY;
+
+/// The card of Bob at [`LATER`], where a person needs a hundred facts to be read for them alone.
+fn homes_of(g: &Garden) -> Option<Vec<String>> {
+    let req = c7::CardTakeRequest {
+        min_facts: 100,
+        limit: None,
+        skip: None,
+    };
+    let card = g.garden_card_take(&req, LATER).unwrap().card?;
+    assert_eq!(card.entity, "p-bob");
+    let mut homes = card.homes.unwrap();
+    homes.sort();
+    Some(homes)
+}
+
+fn compare(g: &mut Garden, homes: &[String], findings: Vec<c7::CardFinding>) {
+    let req = c7::CardDoneRequest {
+        homes: Some(homes.to_vec()),
+        ..request("p-bob", &[], findings)
+    };
+    g.garden_card_done(&req, LATER).unwrap();
+}
+
+#[test]
+fn open_places_of_residence_are_offered_until_compared_though_each_was_read() {
+    let mut g = three_homes();
+    let all = ["f-ant1", "f-ant2", "f-tbi"];
+    // A check of an earlier build read every fact and found nothing.
+    g.garden_card_done(&request("p-bob", &all, Vec::new()), LATER)
+        .unwrap();
+    assert_eq!(homes_of(&g).unwrap(), all, "they do not pass in silence");
+
+    let homes = homes_of(&g).unwrap();
+    compare(
+        &mut g,
+        &homes,
+        vec![
+            found("f-ant1", Some("f-ant2"), c7::CardRelation::Duplicate),
+            found("f-tbi", Some("f-ant2"), c7::CardRelation::Supersedes),
+        ],
+    );
+    assert_eq!(homes_of(&g), None, "one place is left");
+    let bob = card(&g, "p-bob", LATER);
+    let home = &bob.attributes[0];
+    assert_eq!(home.fact.fact_id.as_deref(), Some("f-tbi"));
+    assert_eq!(home.others, Vec::<String>::new());
+    assert_eq!(bob.past, 1, "Antalya is history until Tbilisi");
+}
+
+#[test]
+fn places_that_agree_are_compared_once_and_again_when_another_one_comes() {
+    let mut g = three_homes();
+    let homes = homes_of(&g).unwrap();
+    compare(&mut g, &homes, Vec::new());
+    assert_eq!(homes_of(&g), None);
+
+    let new = attributed(
+        "home_address",
+        said("f-new", "p-bob", "Bob rents in Riga.", LATER - DAY),
+    );
+    g.store_mut().insert_facts(&[new]).unwrap();
+    assert_eq!(
+        homes_of(&g).unwrap(),
+        ["f-ant1", "f-ant2", "f-new", "f-tbi"]
+    );
+}
+
+#[test]
+fn a_place_whose_dispute_lost_its_other_side_is_compared_again() {
+    let mut g = three_homes();
+    let homes = homes_of(&g).unwrap();
+    compare(
+        &mut g,
+        &homes,
+        vec![
+            found("f-ant1", Some("f-ant2"), c7::CardRelation::Contradiction),
+            found("f-tbi", Some("f-ant2"), c7::CardRelation::Supersedes),
+        ],
+    );
+    assert_eq!(homes_of(&g).unwrap(), ["f-ant1", "f-tbi"]);
+}
+
+#[test]
+fn a_birthplace_or_a_legal_address_is_no_place_of_residence() {
+    let mut store = people_store(&[("p-bob", "Bob")]);
+    store.keep_owner("Ada Example", &[]).unwrap();
+    let of = |attribute, id| attributed(attribute, said(id, "p-bob", "Bob is known there.", T0));
+    store
+        .insert_facts(&[
+            of("home_city", "f-1"),
+            of("birth_city", "f-2"),
+            of("legal_address", "f-3"),
+            of("residence_permit", "f-4"),
+        ])
+        .unwrap();
+    assert_eq!(homes_of(&lexical(store)), None);
 }

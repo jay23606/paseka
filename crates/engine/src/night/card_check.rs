@@ -1,7 +1,7 @@
 //! The card of stage h (ADR-0202), rendered as JSON lines under the system prompt
 //! `card_check.txt`, the findings of the model's answer, their check against the sources under
-//! `card_verify.txt`, and what of them `card_done` takes. What a finding changes is the garden's
-//! decision.
+//! `card_verify.txt`, the places where the person lives now under `card_homes.txt`, and what of all
+//! that `card_done` takes. What a finding changes is the garden's decision.
 
 use std::collections::HashSet;
 
@@ -17,8 +17,10 @@ use crate::wire::c7::{CardFact, CardFinding, CardRelation, PersonCard, SourceKin
 pub const CARD_SYSTEM: &str = include_str!("card_check.txt");
 /// The system prompt of the check of its findings against the sources.
 pub const VERIFY_SYSTEM: &str = include_str!("card_verify.txt");
-/// The version of both prompts, kept with every change and question.
-pub const CARD_PROMPT_VERSION: &str = "card-v1";
+/// The system prompt of the comparison of the places where a person lives now.
+pub const HOMES_SYSTEM: &str = include_str!("card_homes.txt");
+/// The version of the three prompts, kept with every change and question.
+pub const CARD_PROMPT_VERSION: &str = "card-v2";
 /// Findings of one call against the sources at most.
 pub const VERIFY_BATCH: usize = 8;
 
@@ -228,6 +230,178 @@ fn finding<'a>(item: &Map<String, Value>, shown: &Shown<'a>) -> Option<Found<'a>
 fn note(value: Option<&Value>) -> Option<String> {
     let note = value?.as_str()?.trim();
     (!note.is_empty()).then(|| cut(note, MAX_NOTE_CHARS))
+}
+
+/// The facts `homes` of `card` names, in that order.
+#[must_use]
+pub fn homes(card: &PersonCard) -> Vec<&CardFact> {
+    let named = card.homes.iter().flatten();
+    named
+        .filter_map(|home| card.facts.iter().find(|f| id(f) == home))
+        .collect()
+}
+
+/// The prompt that compares the places `homes` of `card` on the date `today`, each with the lines of
+/// its source.
+#[must_use]
+pub fn render_homes(today: &str, card: &PersonCard, homes: &[(&CardFact, Vec<String>)]) -> String {
+    let mut out = object_of(&[("today", text(today))]);
+    out.push('\n');
+    out.push_str(&person_line(card));
+    for (at, (fact, source)) in homes.iter().enumerate() {
+        let mut pairs = vec![(
+            "attribute",
+            text(fact.attribute.as_deref().unwrap_or_default()),
+        )];
+        if by_owner(fact) {
+            pairs.push(("by_owner", "true".to_owned()));
+        }
+        if let Some(from) = from(fact) {
+            pairs.push(("from", from));
+        }
+        pairs.extend([
+            ("id", text(&format!("h{at}"))),
+            ("said", text(&date(fact.said_at))),
+            ("source", Value::from(source.clone()).to_string()),
+            ("text", text(&cut(&fact.fact.fact, MAX_FACT_CHARS))),
+        ]);
+        out.push_str(&object_of(&[("home", object_of(&pairs))]));
+        out.push('\n');
+    }
+    out
+}
+
+/// What an answer says of one place where a person lives, the other one by its position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Home {
+    /// The person lives there, as far as is known.
+    Now,
+    /// The other one replaced it.
+    Over(usize),
+    /// It says what the other one says.
+    Same(usize),
+    /// Nothing tells which of the two holds, or the answer does not say.
+    Open(Option<usize>),
+}
+
+impl Home {
+    /// The place that stands for this one.
+    fn by(self) -> Option<usize> {
+        match self {
+            Self::Over(other) | Self::Same(other) => Some(other),
+            Self::Now | Self::Open(_) => None,
+        }
+    }
+}
+
+/// The findings an answer about the places `homes` comes to, in the order the garden applies them:
+/// no two places stay side by side unless the answer calls both `now` under two attributes. A place
+/// it leaves out, or names twice, wrongly or in a circle, is a contradiction for the owner, and so
+/// are two of one attribute that are both `now`.
+///
+/// # Errors
+///
+/// [`Malformed`] when the answer holds no `{"homes": [...]}`.
+pub fn parse_homes<'a>(answer: &str, homes: &[&'a CardFact]) -> Result<Vec<Found<'a>>, Malformed> {
+    let root = answer_object(answer)?;
+    only(&root, &["homes"], "answer has keys other than homes")?;
+    let Some(Value::Array(items)) = root.get("homes") else {
+        return Err("answer lacks the homes list");
+    };
+    let mut told: Vec<(Home, Option<String>)> = (0..homes.len())
+        .map(|at| told_of(items, at, homes.len()))
+        .collect();
+    let states: Vec<Home> = told.iter().map(|t| t.0).collect();
+    // The steps from a place to the one that stands for it, none in a circle.
+    let steps = |from: usize| {
+        let mut at = from;
+        for steps in 0..=states.len() {
+            match states[at].by() {
+                Some(next) => at = next,
+                None => return Some((steps, at)),
+            }
+        }
+        None
+    };
+    let mut ends: Vec<(usize, usize)> = Vec::new();
+    for (at, told) in told.iter_mut().enumerate() {
+        ends.push(steps(at).unwrap_or_else(|| {
+            told.0 = Home::Open(None);
+            (0, at)
+        }));
+    }
+    let finding = |fact: usize, other: usize, relation, note: &Option<String>| Found {
+        fact: homes[fact],
+        other: Some(homes[other]),
+        relation,
+        note: note
+            .clone()
+            .unwrap_or_else(|| "two open places of residence".to_owned()),
+    };
+    // A place another one leans on is closed after it, so that every finding meets current facts.
+    let mut closed: Vec<usize> = (0..told.len()).filter(|&at| ends[at].0 > 0).collect();
+    closed.sort_by_key(|&at| std::cmp::Reverse(ends[at].0));
+    let mut found: Vec<Found<'a>> = Vec::new();
+    for at in closed {
+        match &told[at] {
+            (Home::Over(by), note) => {
+                found.push(finding(*by, at, CardRelation::Supersedes, note));
+            }
+            (Home::Same(by), note) => {
+                found.push(finding(at, *by, CardRelation::Duplicate, note));
+            }
+            _ => {}
+        }
+    }
+    let standing: Vec<usize> = (0..told.len()).filter(|&at| ends[at].0 == 0).collect();
+    let mut paired = HashSet::new();
+    for &at in &standing {
+        let (state, note) = &told[at];
+        let attribute = &homes[at].attribute;
+        let mut others = standing.iter().copied().filter(|&other| other != at);
+        let against = match state {
+            Home::Open(other) => other
+                .map(|other| ends[other].1)
+                .filter(|&other| other != at)
+                .or_else(|| {
+                    let now = |&other: &usize| told[other].0 == Home::Now;
+                    others.clone().find(now).or_else(|| others.next())
+                }),
+            _ => others.find(|&other| {
+                other < at && told[other].0 == Home::Now && homes[other].attribute == *attribute
+            }),
+        };
+        if let Some(other) = against
+            && paired.insert((at.min(other), at.max(other)))
+        {
+            found.push(finding(at, other, CardRelation::Contradiction, note));
+        }
+    }
+    Ok(found)
+}
+
+/// What the items of an answer say of the place `at` of `count`, with the note.
+fn told_of(items: &[Value], at: usize, count: usize) -> (Home, Option<String>) {
+    let name = format!("h{at}");
+    let mut named = items
+        .iter()
+        .filter_map(Value::as_object)
+        .filter(|item| item.get("id").and_then(Value::as_str) == Some(name.as_str()));
+    let (Some(item), None) = (named.next(), named.next()) else {
+        return (Home::Open(None), None);
+    };
+    let other = item
+        .get("other")
+        .and_then(Value::as_str)
+        .and_then(|other| other.strip_prefix('h')?.parse::<usize>().ok())
+        .filter(|&other| other < count && other != at);
+    let state = match (item.get("state").and_then(Value::as_str), other) {
+        (Some("now"), _) => Home::Now,
+        (Some("over"), Some(other)) => Home::Over(other),
+        (Some("same"), Some(other)) => Home::Same(other),
+        (_, other) => Home::Open(other),
+    };
+    (state, note(item.get("note")))
 }
 
 /// The lines of the sources of a finding's facts.
@@ -489,6 +663,68 @@ mod tests {
         assert_eq!(
             verdicts[1..],
             [(Verdict::Unsure, None), (Verdict::Unsure, None)]
+        );
+    }
+
+    /// What `parse_homes` makes of `answer` about places of these attributes, as id, relation and id.
+    fn settled_homes(attributes: &[&str], answer: &Value) -> Vec<String> {
+        let mut facts = Vec::new();
+        for (at, attribute) in attributes.iter().enumerate() {
+            facts.push(fact(&format!("f{at}"), true));
+            facts[at]["attribute"] = json!(attribute);
+        }
+        let card = card(&facts);
+        let homes: Vec<&CardFact> = card.facts.iter().collect();
+        let found = parse_homes(&json!({ "homes": answer }).to_string(), &homes).unwrap();
+        let line =
+            |f: CardFinding| format!("{} {} {}", f.fact, f.relation.as_str(), f.other.unwrap());
+        found.iter().map(|f| line(f.wire())).collect()
+    }
+
+    #[test]
+    fn a_place_is_closed_before_the_one_that_replaced_it() {
+        let three = ["home_city"; 3];
+        let answer = json!([
+            {"id": "h0", "state": "same", "other": "h1", "note": "Antalya twice"},
+            {"id": "h1", "state": "over", "other": "h2", "note": "in Tbilisi a year later"},
+            {"id": "h2", "state": "now"},
+        ]);
+        assert_eq!(
+            settled_homes(&three, &answer),
+            ["f0 duplicate f1", "f2 supersedes f1"]
+        );
+        // An address, its city and its country are one place.
+        let one = ["address", "home_city", "home_country"];
+        let now = json!([{"id": "h0", "state": "now"}, {"id": "h1", "state": "now"},
+            {"id": "h2", "state": "now"}]);
+        assert_eq!(settled_homes(&one, &now), Vec::<String>::new());
+    }
+
+    #[test]
+    fn no_place_stays_open_in_silence() {
+        let three = ["home_city"; 3];
+        let asked = ["f1 contradiction f0", "f2 contradiction f0"];
+        // Two values of one attribute cannot both be the place, whatever the answer says.
+        let now = json!([{"id": "h0", "state": "now"}, {"id": "h1", "state": "now"},
+            {"id": "h2", "state": "now"}]);
+        assert_eq!(settled_homes(&three, &now), asked);
+        // Places left out, named twice, without the other one or in a circle.
+        let broken = json!([{"id": "h0", "state": "now"}, {"id": "h1", "state": "over"},
+            {"id": "h2", "state": "now"}, {"id": "h2", "state": "now"}]);
+        assert_eq!(settled_homes(&three, &broken), asked);
+        assert_eq!(
+            settled_homes(&three, &json!([])),
+            ["f0 contradiction f1", "f2 contradiction f0"]
+        );
+        let circle = json!([{"id": "h0", "state": "now"}, {"id": "h1", "state": "over", "other": "h2"},
+            {"id": "h2", "state": "over", "other": "h1"}]);
+        assert_eq!(settled_homes(&three, &circle), asked);
+        // A dispute with a place that is closed meets the one that stands for it.
+        let open = json!([{"id": "h0", "state": "open", "other": "h1", "note": "both in May"},
+            {"id": "h1", "state": "same", "other": "h2"}, {"id": "h2", "state": "now"}]);
+        assert_eq!(
+            settled_homes(&three, &open),
+            ["f1 duplicate f2", "f0 contradiction f2"]
         );
     }
 }

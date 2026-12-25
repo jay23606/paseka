@@ -423,12 +423,14 @@ fn c7_fixtures_match_the_types() {
     roundtrip::<c::CardAnswerResponse>("c7/valid/CardAnswerResponse.moved.json");
     roundtrip::<c::CardDoneRequest>("c7/valid/CardDoneRequest.clean.json");
     roundtrip::<c::CardDoneRequest>("c7/valid/CardDoneRequest.found.json");
+    roundtrip::<c::CardDoneRequest>("c7/valid/CardDoneRequest.homes.json");
     roundtrip::<c::CardDoneResponse>("c7/valid/CardDoneResponse.mixed.json");
     roundtrip::<c::CardQuestionRequest>("c7/valid/CardQuestionRequest.next.json");
     roundtrip::<c::CardQuestionResponse>("c7/valid/CardQuestionResponse.none.json");
     roundtrip::<c::CardQuestionResponse>("c7/valid/CardQuestionResponse.one.json");
     roundtrip::<c::CardTakeRequest>("c7/valid/CardTakeRequest.first.json");
     roundtrip::<c::CardTakeRequest>("c7/valid/CardTakeRequest.skipping.json");
+    roundtrip::<c::CardTakeResponse>("c7/valid/CardTakeResponse.homes.json");
     roundtrip::<c::CardTakeResponse>("c7/valid/CardTakeResponse.none.json");
     roundtrip::<c::CardTakeResponse>("c7/valid/CardTakeResponse.one.json");
     roundtrip::<c::DatedRequest>("c7/valid/DatedRequest.week.json");

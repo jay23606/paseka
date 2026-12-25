@@ -64,9 +64,25 @@ check that looks at the fields of a card and sees that they contradict each othe
    `garden_review` with `list` `questions`, and `garden_answer` hands over the answer, in the
    owner's own turns only.
 
+5. **Places of residence** (C7 0.31.0, `PersonCard.homes` and `CardDoneRequest.homes`, additive).
+   Two or more current facts that each tell where one person lives are a conflict no matter when they
+   were read: a fact checked once is not checked again, so two of them opened by a correction of
+   dates, a merge or an undo passed unseen. Which attributes tell it is `paseka_lasting::residence`,
+   by the words of the name: `home_city`, `address`, `country_of_residence`, not `birth_city` or
+   `legal_address`. `card_take` offers a person with two or more of them, whatever the number of
+   their other facts, until each was compared with the others; `home_checked` (schema 27) keeps which
+   were, so a new or restored one brings all of them back. The stage compares them before it reads
+   the card, in one call with the lines of all their sources, and every fact gets a state: it holds
+   now and agrees with the rest, another replaced it, it repeats another, or nothing tells. The first
+   is no change, the others are `supersedes`, `duplicate` and `contradiction` by the rules of section
+   3. A fact the answer leaves out, two of one attribute that are both said to hold and a circle
+   are contradictions, so none stays open in silence. A place whose dispute ended within the
+   request because the other fact was closed after it is not marked and is compared again.
+
 ## Consequences
 
 - Two facts neither of which has an attribute are compared only within a window or by the judge's
   hints.
 - Facts that wait for the judge are not usable yet; they are checked once judged.
-- The check costs at most two calls per window and is limited by its share of the run's budget.
+- The check costs at most two calls per window, one more for a person whose places of residence
+  were not compared, and is limited by its share of the run's budget.

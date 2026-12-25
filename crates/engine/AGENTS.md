@@ -148,11 +148,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   stage reads a summary, and its report lines hold counts and refusal reasons only. `--dry-run` calls
   no model and writes nothing.
   Stage h, the check of whole cards (ADR-0202, `night/stages/card.rs`, its rendering and parsers
-  `night/card_check.rs`, its prompts `card_check.txt` and `card_verify.txt` under one
-  `card_check::CARD_PROMPT_VERSION`: raise it with every change of either), runs before stage g on
+  `night/card_check.rs`, its prompts `card_check.txt`, `card_verify.txt` and `card_homes.txt`
+  under one `card_check::CARD_PROMPT_VERSION`: raise it with every change of one), runs before stage g on
   `night::CARD_SHARE` of the budget: a window of `card_take`, one check, one check of its findings
   against the source lines of the archive, `card_done`. A claim the sources refute is dropped, a pair
   they do not settle becomes a contradiction, and whom a fact is about is only ever a question.
+  The places where the person lives now (`PersonCard.homes`) come first, in a call of their own:
+  `card_check::parse_homes` leaves no two of them side by side unless the answer says they agree.
   `paseka-engine merge-pass --out PATH [--apply]` runs stage e's walk alone over the garden its
   config names, by hand on a copy (runbook `night-gardener.md` 6c): it judges every pair, hands the
   verdicts to `merge_done` only with `--apply`, and writes names, reasons and outcomes per pair to

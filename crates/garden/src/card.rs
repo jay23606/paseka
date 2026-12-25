@@ -1,9 +1,12 @@
 //! The check of whole cards of people (C7 `card_take`, `card_done`, `card_question` and
 //! `card_answer`, ADR-0202): the next person with facts no check has read, the findings of the
-//! night's model applied by the rules of [`judge`], and the questions they leave for the owner.
+//! night's model applied by the rules of [`judge`], and the questions they leave for the owner. The
+//! places where a person lives now are offered as a group until they were compared with each other,
+//! whether or not an earlier check read each of them.
 
 use std::collections::HashSet;
 
+use paseka_lasting::residence;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::api::{ApiError, as_f64, json_len, wire_source};
@@ -25,12 +28,18 @@ const MAX_WINDOW: usize = 500;
 const MAX_CHECKED: usize = 2_000;
 /// Most findings of one `card_done`.
 const MAX_FINDINGS: usize = 500;
+/// Most places where a person lives of one card, and of one `card_done`.
+const HOMES: usize = 12;
+const MAX_HOMES: usize = 500;
 /// Characters of a judge's label and of its note at most.
 const MAX_JUDGE: usize = 200;
 const MAX_NOTE: usize = 500;
 
 /// Whether an earlier check read the fact over alias `f`.
 const CHECKED: &str = "EXISTS (SELECT 1 FROM card_checked c WHERE c.fact = f.id)";
+
+/// Whether the fact over alias `f` was compared with the person's other places of residence.
+const COMPARED: &str = "EXISTS (SELECT 1 FROM home_checked h WHERE h.fact = f.id)";
 
 /// Whether the question over alias `q` is asked at all: a card that mixes several people holds
 /// dozens of facts about others, and the first three questions tell the owner as much.
@@ -50,6 +59,24 @@ const OPEN: &str = "q.closed_at IS NULL
 /// are bound as `?3`.
 fn readable() -> String {
     format!("{} AND {}", usable(), person::SHOWN)
+}
+
+/// The attributes of the garden that tell where somebody lives ([`residence`]), each between unit
+/// separators, as [`person::hidden`] writes its own.
+fn dwellings(store: &Store) -> Result<String, StoreError> {
+    let mut out = String::from("\u{1f}");
+    let mut st = store
+        .conn()
+        .prepare("SELECT DISTINCT attribute FROM facts WHERE attribute IS NOT NULL")?;
+    let mut rows = st.query([])?;
+    while let Some(row) = rows.next()? {
+        let attribute: String = row.get(0)?;
+        if residence(&attribute) {
+            out.push_str(&attribute);
+            out.push('\u{1f}');
+        }
+    }
+    Ok(out)
 }
 
 /// The next person of [`c7::CardTakeRequest`] with their core and window of facts at `now`.
@@ -80,33 +107,39 @@ pub(crate) fn take(
 }
 
 /// The live people with a readable fact no check has read who are the owner, close to them ([`CLOSE`])
-/// or have at least `min_facts` readable ones, in the order they are offered, each with whether they are
-/// important.
+/// or have at least `min_facts` readable ones, and anyone with two or more places where they live now
+/// that were not all compared, in the order they are offered, each with whether they are important.
 fn due(store: &Store, min_facts: u64, now: UnixTime) -> Result<Vec<(EntityId, bool)>, StoreError> {
     let sql = format!(
         "SELECT e.id, e.id IN ({IMPORTANT}) AS important, e.id IN ({CLOSE}) AS close,
                 count(*) AS readable,
-                sum(NOT {CHECKED}) AS fresh
+                sum(NOT {CHECKED}) AS fresh,
+                sum(f.attribute IS NOT NULL AND instr(?6, char(31) || f.attribute || char(31)) > 0) AS homes,
+                sum(f.attribute IS NOT NULL AND instr(?6, char(31) || f.attribute || char(31)) > 0
+                    AND NOT {COMPARED}) AS apart
          FROM entities e JOIN facts f ON f.entity = e.id AND {}
          WHERE e.kind = 'person' AND e.merged_into IS NULL
            AND (e.id <> ?4 OR {})
          GROUP BY e.id
-         HAVING fresh > 0 AND (e.id = ?4 OR close OR readable >= ?5)
+         HAVING fresh > 0 AND (e.id = ?4 OR close OR readable >= ?5) OR homes > 1 AND apart > 0
          ORDER BY e.id = ?4 DESC, important DESC, close DESC, fresh DESC, e.id",
         usable(),
         person::SHOWN
     );
     let hidden = person::hidden(store, store::OWNER)?;
     let least = i64::try_from(min_facts).unwrap_or(i64::MAX);
+    let dwellings = dwellings(store)?;
     let mut st = store.conn().prepare(&sql)?;
-    let rows = st.query_map(params![now, now, hidden, store::OWNER, least], |r| {
-        Ok((EntityId(r.get(0)?), r.get(1)?))
-    })?;
+    let rows = st.query_map(
+        params![now, now, hidden, store::OWNER, least, dwellings],
+        |r| Ok((EntityId(r.get(0)?), r.get(1)?)),
+    )?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The card of `e` at `now`: every readable fact with an attribute, then up to `limit` of the
-/// others no check has read, as many as fit into a page.
+/// The card of `e` at `now`: every readable fact with an attribute, the places where they live before
+/// the others, then up to `limit` of the facts without one no check has read, as many as fit into a
+/// page.
 fn card(
     store: &Store,
     e: Entity,
@@ -122,7 +155,10 @@ fn card(
         );
         person::ids(store, &sql, params![now, now, hidden, e.id.0])
     };
-    let core = among("f.attribute IS NOT NULL")?;
+    let mut core = among("f.attribute IS NOT NULL")?;
+    let homes = homes(store, &core)?;
+    core.retain(|f| !homes.contains(f));
+    core.splice(0..0, homes.iter().cloned());
     let fresh: HashSet<String> = among(&format!("NOT {CHECKED}"))?
         .into_iter()
         .map(|f| f.0)
@@ -137,6 +173,7 @@ fn card(
         important,
         facts: Vec::new(),
         left: 0,
+        homes: None,
     };
     let mut room = MAX_PAGE_BYTES - ENVELOPE;
     room = room.saturating_sub(json_len(serde_json::to_vec(&out))?);
@@ -151,7 +188,30 @@ fn card(
         out.facts.push(fact);
     }
     out.left = fresh.len().saturating_sub(read) as u64;
+    let shown = homes.len().min(out.facts.len()).min(HOMES);
+    out.homes = (shown > 1).then(|| homes.into_iter().take(shown).map(|f| f.0).collect());
     Ok(out)
+}
+
+/// Those of `core`, the facts with an attribute, that tell where the person lives, the ones not
+/// compared yet first; none when there are fewer than two or all were compared.
+fn homes(store: &Store, core: &[FactId]) -> Result<Vec<FactId>, StoreError> {
+    let mut st = store.conn().prepare(&format!(
+        "SELECT f.attribute, {COMPARED} FROM facts f WHERE f.id = ?1"
+    ))?;
+    let (mut apart, mut compared) = (Vec::new(), Vec::new());
+    for id in core {
+        let (attribute, known): (String, bool) =
+            st.query_row([&id.0], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        if residence(&attribute) {
+            if known { &mut compared } else { &mut apart }.push(id.clone());
+        }
+    }
+    if apart.is_empty() || apart.len() + compared.len() < 2 {
+        return Ok(Vec::new());
+    }
+    apart.extend(compared);
+    Ok(apart)
 }
 
 /// The fact `id` as a card carries it.
@@ -202,17 +262,50 @@ pub(crate) fn done(
         for id in &req.checked {
             st.execute(params![id, now, req.judge])?;
         }
+        let mut st = store
+            .conn()
+            .prepare("INSERT OR IGNORE INTO home_checked (fact, at, judge) VALUES (?1, ?2, ?3)")?;
+        for id in req.homes.iter().flatten() {
+            if !unpaired(store, id, &outcomes)? {
+                st.execute(params![id, now, req.judge])?;
+            }
+        }
         Ok(c7::CardDoneResponse { outcomes })
     })
 }
 
+/// Whether one of `outcomes` left the place of residence `id` open with nothing it was compared to:
+/// it changed nothing for want of a current fact, or its dispute ended as the other fact was closed
+/// after it. Such a place is compared again with those that stand.
+fn unpaired(store: &Store, id: &str, outcomes: &[c7::CardOutcome]) -> Result<bool, StoreError> {
+    for outcome in outcomes {
+        let other = match &outcome.other {
+            Some(other) if outcome.fact == id => other,
+            Some(other) if other == id => &outcome.fact,
+            _ => continue,
+        };
+        let gone = || -> Result<bool, StoreError> {
+            let other = store.fact(&FactId(other.clone()))?;
+            Ok(other.is_none_or(|f| f.superseded_at.is_some()))
+        };
+        if match outcome.applied {
+            c7::ReconcileApplied::Stale => true,
+            c7::ReconcileApplied::Contradiction | c7::ReconcileApplied::NotApplied => gone()?,
+            c7::ReconcileApplied::Merged | c7::ReconcileApplied::Superseded => false,
+        } {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Every fact id of `req`.
 fn named(req: &c7::CardDoneRequest) -> impl Iterator<Item = &String> {
-    req.checked.iter().chain(
-        req.findings
-            .iter()
-            .flat_map(|f| std::iter::once(&f.fact).chain(f.other.as_ref())),
-    )
+    let findings = req.findings.iter();
+    req.checked
+        .iter()
+        .chain(req.homes.iter().flatten())
+        .chain(findings.flat_map(|f| std::iter::once(&f.fact).chain(f.other.as_ref())))
 }
 
 /// Refuses a request that breaks a rule its schema states and its type does not hold.
@@ -223,6 +316,9 @@ fn well_formed(req: &c7::CardDoneRequest) -> Result<(), ApiError> {
     }
     if req.checked.len() > MAX_CHECKED || req.findings.len() > MAX_FINDINGS {
         return invalid("`checked` holds at most 2000 facts and `findings` at most 500");
+    }
+    if req.homes.as_ref().is_some_and(|h| h.len() > MAX_HOMES) {
+        return invalid("`homes` holds at most 500 facts");
     }
     for f in &req.findings {
         if f.other.is_some() == (f.relation == c7::CardRelation::OtherPerson) {

@@ -4201,11 +4201,11 @@
     },
     "CardTakeRequest": {
       "type": "object",
-      "description": "Night stage: the next person whose card holds facts not checked yet, with those facts and the core of the card (ADR-0202). Order: the owner, then the people marked important, then the other close ones, each by more facts not checked and `entity` by code point, then the rest alike. Close to the owner are the people marked important and, of those with at least 50 current facts, the 20 with the most. Reads only.",
+      "description": "Night stage: the next person whose card holds facts not checked yet, or two or more current places of residence not compared with each other, with those facts and the core of the card (ADR-0202). Order: the owner, then the people marked important, then the other close ones, each by more facts not checked and `entity` by code point, then the rest alike. Close to the owner are the people marked important and, of those with at least 50 current facts, the 20 with the most. Reads only.",
       "properties": {
         "min_facts": {
           "type": "integer",
-          "description": "How many usable facts a person who is neither the owner nor close needs to be offered.",
+          "description": "How many usable facts a person who is neither the owner nor close needs to be offered for facts not checked yet; places of residence to compare need no more than two.",
           "minimum": 1
         },
         "limit": {
@@ -4297,6 +4297,15 @@
           "type": "integer",
           "description": "Facts not checked yet that are not in the window.",
           "minimum": 0
+        },
+        "homes": {
+          "type": "array",
+          "description": "Ids of `facts` that each tell where the person lives now (a city, a country, an address), when the card has two or more and at least one was never compared with the others: those first. The check says for each whether it still holds. Absent when there is nothing to compare.",
+          "minItems": 2,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": [
@@ -4392,6 +4401,15 @@
           "maxItems": 500,
           "items": {
             "$ref": "#/$defs/CardFinding"
+          }
+        },
+        "homes": {
+          "type": "array",
+          "description": "Ids of `PersonCard.homes` that were compared with each other. One a finding left without its pair, since the other fact is no longer current, stays to be compared again.",
+          "maxItems": 500,
+          "items": {
+            "type": "string",
+            "minLength": 1
           }
         }
       },

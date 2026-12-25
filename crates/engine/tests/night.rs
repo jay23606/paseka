@@ -6286,6 +6286,27 @@ fn on_card(id: &str, text: &str, said: f64, checked: bool) -> Value {
 /// the chat its facts came from, and whose model answers a check with `found` and a check
 /// against the sources with `verdicts`.
 fn card_rig(found: &'static str, verdicts: &'static str) -> (Rig, Arc<Mutex<Vec<Value>>>) {
+    let mut home = on_card("f-riga", "Ada lives in Riga.", 1_676_107_800.0, true);
+    home["attribute"] = "home_city".into();
+    let card = json!({"entity": "p-ada", "name": "Ada", "aliases": [], "owner": false,
+        "important": true, "left": 0, "facts": [home,
+            on_card("f-porto", "Ada lives in Porto.", 1_707_729_000.0, false),
+            on_card("f-cat", "Ada has a cat.", 1_676_107_800.0, false),
+            on_card("f-son", "Ada has a son.", 1_707_729_000.0, false)]});
+    offering(card, move |system| {
+        if system == night::card_check::CARD_SYSTEM {
+            return found;
+        }
+        assert_eq!(system, night::card_check::VERIFY_SYSTEM);
+        verdicts
+    })
+}
+
+/// [`card_rig`] that offers `card` and whose model answers a system prompt with `answer` of it.
+fn offering(
+    card: Value,
+    answer: impl Fn(&str) -> &'static str + Send + Sync + 'static,
+) -> (Rig, Arc<Mutex<Vec<Value>>>) {
     let rig = Rig::new(Vec::new(), Vec::new());
     let done: Arc<Mutex<Vec<Value>>> = Arc::default();
     let seen = Arc::clone(&done);
@@ -6297,13 +6318,6 @@ fn card_rig(found: &'static str, verdicts: &'static str) -> (Rig, Arc<Mutex<Vec<
             if skipped || !seen.lock().unwrap().is_empty() {
                 return json_bytes(200, b"{}");
             }
-            let mut home = on_card("f-riga", "Ada lives in Riga.", 1_676_107_800.0, true);
-            home["attribute"] = "home_city".into();
-            let card = json!({"entity": "p-ada", "name": "Ada", "aliases": [], "owner": false,
-                "important": true, "left": 0, "facts": [home,
-                    on_card("f-porto", "Ada lives in Porto.", 1_707_729_000.0, false),
-                    on_card("f-cat", "Ada has a cat.", 1_676_107_800.0, false),
-                    on_card("f-son", "Ada has a son.", 1_707_729_000.0, false)]});
             json_bytes(200, json!({ "card": card }).to_string().as_bytes())
         }),
     );
@@ -6348,14 +6362,78 @@ fn card_rig(found: &'static str, verdicts: &'static str) -> (Rig, Arc<Mutex<Vec<
         "POST /v1/model/turn",
         Box::new(move |request| {
             let (system, _) = turn_texts(request);
-            if system == night::card_check::CARD_SYSTEM {
-                return streamed(found, 1_000);
-            }
-            assert_eq!(system, night::card_check::VERIFY_SYSTEM);
-            streamed(verdicts, 1_000)
+            streamed(answer(&system), 1_000)
         }),
     );
     (rig, done)
+}
+
+/// A rig whose garden offers Ada's card, read as a whole before, with three open places where she
+/// lives, Antalya told twice in 2023 and Tbilisi in 2024, until they are handed over as compared.
+/// The model answers their comparison with `answer`.
+fn homes_rig(answer: &'static str) -> (Rig, Arc<Mutex<Vec<Value>>>) {
+    let home = |id, text, said| {
+        let mut home = on_card(id, text, said, true);
+        home["attribute"] = "home_city".into();
+        home
+    };
+    let spring = "Ada has lived in Antalya since the spring.";
+    let card = json!({"entity": "p-ada", "name": "Ada", "aliases": [], "owner": false,
+        "important": false, "left": 0, "homes": ["f-ant1", "f-ant2", "f-tbi"], "facts": [
+            home("f-tbi", "Ada was in Tbilisi in February 2024.", 1_707_729_000.0),
+            home("f-ant1", "Ada lives in Antalya.", 1_676_107_800.0),
+            home("f-ant2", spring, 1_676_107_800.0)]});
+    offering(card, move |system| {
+        assert_eq!(system, night::card_check::HOMES_SYSTEM);
+        answer
+    })
+}
+
+#[test]
+fn stage_h_settles_the_open_places_of_residence_of_a_card_it_has_read() {
+    let (rig, done) = homes_rig(
+        r#"{"homes":[{"id":"h0","state":"same","other":"h1","note":"Antalya twice"},
+            {"id":"h1","state":"over","other":"h2","note":"Tbilisi a year later"},
+            {"id":"h2","state":"now","note":"the latest place told"}]}"#,
+    );
+    let (stop, totals, _) = rig.run(&rig.settings(), &[Stage::Cards], None);
+    assert_eq!(stop, Stop::Done);
+    let done = done.lock().unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0]["homes"], json!(["f-ant1", "f-ant2", "f-tbi"]));
+    assert_eq!(done[0]["checked"], json!([]));
+    assert_eq!(
+        done[0]["findings"],
+        json!([
+            {"fact": "f-ant1", "other": "f-ant2", "relation": "duplicate", "note": "Antalya twice"},
+            {"fact": "f-tbi", "other": "f-ant2", "relation": "supersedes",
+                "note": "Tbilisi a year later"}
+        ])
+    );
+    let asked = prompts(&rig);
+    assert_eq!(asked.len(), 1, "the read facts are not read again");
+    let place: Value = serde_json::from_str(asked[0].lines().nth(2).unwrap()).unwrap();
+    assert_eq!(place["home"]["id"], "h0");
+    assert_eq!(place["home"]["said"], "2023-02-11");
+    let source = place["home"]["source"].to_string();
+    assert!(source.contains("2023-02-11 Ada: Home is Riga"), "{source}");
+    let cards = totals.cards.unwrap();
+    let counts = [cards.homes, cards.checked, cards.merged, cards.superseded];
+    assert_eq!(counts, [1, 0, 1, 1]);
+}
+
+#[test]
+fn places_of_residence_the_model_calls_fine_or_skips_go_to_the_owner() {
+    let (rig, done) =
+        homes_rig(r#"{"homes":[{"id":"h0","state":"now"},{"id":"h1","state":"now"}]}"#);
+    rig.run(&rig.settings(), &[Stage::Cards], None);
+    let done = done.lock().unwrap();
+    let findings = done[0]["findings"].as_array().unwrap();
+    let relations: Vec<&str> = findings
+        .iter()
+        .map(|f| f["relation"].as_str().unwrap())
+        .collect();
+    assert_eq!(relations, ["contradiction", "contradiction"]);
 }
 
 /// Standard base64 with padding.
@@ -6397,7 +6475,7 @@ fn stage_h_checks_a_card_against_the_sources_and_hands_over_what_stands() {
     let done = done.lock().unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!(done[0]["entity"], "p-ada");
-    assert_eq!(done[0]["judge"], "model-a card-v1");
+    assert_eq!(done[0]["judge"], "model-a card-v2");
     assert_eq!(done[0]["checked"], json!(["f-porto", "f-cat", "f-son"]));
     assert_eq!(
         done[0]["findings"],
