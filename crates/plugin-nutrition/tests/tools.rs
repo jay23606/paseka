@@ -1014,6 +1014,36 @@ fn both_questions_about_one_meal_apply_their_answers() {
 }
 
 #[test]
+fn a_deleted_meal_closes_its_questions_and_its_id_is_not_given_again() {
+    let store = Store::new("gone");
+    let apple = store.ok(
+        "nutrition_log",
+        json!({"words": "an apple", "items": [{"product": "apple", "unit": "piece"}]}),
+    );
+    let question = value(&apple, "/asked/0/id");
+    let gone = value(&apple, "/meal/meal_id");
+    store.ok(
+        "nutrition_correct",
+        json!({"meal_id": gone, "reason": "it was not eaten", "delete": true}),
+    );
+    let open = store.ok("nutrition_waiting", json!({}));
+    assert_eq!(value(&open, "/open"), json!([]));
+    let rice = store.ok(
+        "nutrition_log",
+        json!({"words": "rice", "items": [{"product": "rice", "amount": 300}]}),
+    );
+    assert_ne!(value(&rice, "/meal/meal_id"), gone);
+    let (code, message) = store.refused(
+        "nutrition_waiting",
+        json!({"answer": {"id": question, "text": "110 g"}}),
+    );
+    assert_eq!(code, RefusalCode::Conflict);
+    assert!(message.contains("deleted"), "{message}");
+    let day = store.ok("nutrition_day", json!({}));
+    assert_eq!(value(&day, "/meals/0/items/0/grams"), json!(300.0));
+}
+
+#[test]
 fn the_owners_product_wins_over_a_built_in_one_of_the_same_name() {
     let store = Store::new("own");
     store.ok(
