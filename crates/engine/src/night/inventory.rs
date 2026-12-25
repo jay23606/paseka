@@ -567,7 +567,7 @@ fn text_of(value: &Value) -> Option<String> {
 }
 
 /// The messages of a chat export's text, when most of its lines are messages: JSON objects
-/// ([`chat_line`]) or the lines of a transcript ([`stamped`]); `None` for any other text. The first
+/// ([`chat_line`]) or lines `YYYY-MM-DD HH:MM who: text`; `None` for any other text. The first
 /// line may be the rest of one that a part of a long file cut: it is kept as it is, at the time of
 /// the message after it.
 #[must_use]
