@@ -2125,6 +2125,56 @@ fn patch_v4a_reports_every_invalid_operation_and_changes_no_file() {
 }
 
 #[test]
+fn patch_v4a_deletes_and_moves_a_link_not_its_target() {
+    let dir = Scratch::new();
+    tree(&dir, &[("AGENTS.md", "rules\n")]);
+    let link = |name: &str| std::os::unix::fs::symlink("AGENTS.md", dir.path(name)).unwrap();
+    let is_link = |name: &str| dir.path(name).symlink_metadata().is_ok();
+    let target = || fs::read_to_string(dir.path("AGENTS.md")).unwrap();
+    let [agents, claude, moved] = ["AGENTS.md", "CLAUDE.md", "MOVED.md"].map(|n| shown(&dir, n));
+
+    link("CLAUDE.md");
+    let out = v4a(&dir, "*** Delete File: CLAUDE.md\n");
+    assert_eq!(
+        out,
+        Output::ok(body_of(&[
+            ("success", json!(true)),
+            ("diff", json!(format!("# Deleted: {claude}"))),
+            ("files_deleted", json!([claude])),
+            ("files_modified", json!([claude])),
+            ("resolved_path", json!(claude)),
+        ]))
+    );
+    assert!(!is_link("CLAUDE.md"));
+    assert_eq!(target(), "rules\n");
+
+    link("CLAUDE.md");
+    let out = v4a(&dir, "*** Move File: CLAUDE.md -> MOVED.md\n");
+    let body: Value = serde_json::from_str(&out.content).unwrap();
+    assert_eq!(body["files_modified"], json!([claude, moved]), "{out:?}");
+    assert!(!is_link("CLAUDE.md") && is_link("MOVED.md"));
+    assert_eq!(
+        fs::read_link(dir.path("MOVED.md")).unwrap(),
+        Path::new("AGENTS.md")
+    );
+    assert_eq!(target(), "rules\n");
+
+    // An Update still goes through the link; an Add after the Delete of a link makes a new file.
+    link("CLAUDE.md");
+    let out = v4a(&dir, "*** Update File: CLAUDE.md\n-rules\n+Rules\n");
+    let body: Value = serde_json::from_str(&out.content).unwrap();
+    assert_eq!(body["files_modified"], json!([agents]), "{out:?}");
+    assert_eq!(target(), "Rules\n");
+    let out = v4a(
+        &dir,
+        "*** Delete File: CLAUDE.md\n*** Add File: CLAUDE.md\n+own\n",
+    );
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(target(), "Rules\n");
+    assert_eq!(fs::read_to_string(dir.path("CLAUDE.md")).unwrap(), "own");
+}
+
+#[test]
 fn patch_v4a_refuses_a_header_with_a_parent_traversal() {
     let dir = Scratch::new();
     let out = v4a(

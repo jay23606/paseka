@@ -173,14 +173,15 @@ fn is_marker(line: &str, word: &str) -> bool {
 }
 
 /// The header paths of the patch `text` in the order the tool checks them: those of the Update,
-/// Add and Delete headers, then the source and destination of each Move.
-pub(super) fn header_paths(text: &str) -> Vec<&str> {
+/// Add and Delete headers, then the source and destination of each Move. Each with whether the
+/// operation takes the directory entry of that name itself, not the file a link there points to.
+pub(super) fn header_paths(text: &str) -> Vec<(&str, bool)> {
     let mut paths = Vec::new();
     let mut moves = Vec::new();
     for line in text.split('\n') {
         match header(line) {
-            Some(Header::File(_, path)) => paths.push(path),
-            Some(Header::Move(src, dst)) => moves.extend([src, dst]),
+            Some(Header::File(kind, path)) => paths.push((path, kind == Kind::Delete)),
+            Some(Header::Move(src, dst)) => moves.extend([(src, true), (dst, true)]),
             None => {}
         }
     }
@@ -189,8 +190,8 @@ pub(super) fn header_paths(text: &str) -> Vec<&str> {
 }
 
 /// The operations between the last `Begin Patch` marker before the first `End Patch` marker
-/// and that marker, their paths passed through `resolve`.
-fn parse(text: &str, resolve: &dyn Fn(&str) -> String) -> Result<Vec<Operation>, String> {
+/// and that marker, their paths passed through `resolve` as [`patch_v4a`] says.
+fn parse(text: &str, resolve: &dyn Fn(&str, bool) -> String) -> Result<Vec<Operation>, String> {
     let lines: Vec<&str> = text
         .split('\n')
         .map(|line| line.strip_suffix('\r').unwrap_or(line))
@@ -205,15 +206,32 @@ fn parse(text: &str, resolve: &dyn Fn(&str) -> String) -> Result<Vec<Operation>,
         }
     }
     let mut operations = Vec::new();
+    // Entries an earlier Delete or Move takes away: a later header of that name is a new file, not
+    // the target of the link that was there.
+    let mut gone: Vec<String> = Vec::new();
+    let followed = |path: &str, gone: &[String]| {
+        let entry = resolve(path, true);
+        if gone.contains(&entry) {
+            entry
+        } else {
+            resolve(path, false)
+        }
+    };
     let mut current: Option<Operation> = None;
     let mut hunk: Option<Hunk> = None;
     for line in &lines[start..end] {
         if let Some(found) = header(line) {
             finish(&mut operations, &mut current, &mut hunk);
             let (kind, path, new_path) = match found {
-                Header::File(kind, path) => (kind, resolve(path), String::new()),
-                Header::Move(src, dst) => (Kind::Move, resolve(src), resolve(dst)),
+                Header::File(Kind::Delete, path) => {
+                    (Kind::Delete, resolve(path, true), String::new())
+                }
+                Header::File(kind, path) => (kind, followed(path, &gone), String::new()),
+                Header::Move(src, dst) => (Kind::Move, resolve(src, true), followed(dst, &gone)),
             };
+            if matches!(kind, Kind::Delete | Kind::Move) {
+                gone.push(path.clone());
+            }
             let op = Operation {
                 kind,
                 path,
@@ -265,9 +283,10 @@ fn finish(
     }
 }
 
-/// Applies the V4A patch `text` whose header paths `resolve` turns into the paths of the files:
-/// every operation is validated before the first one is applied.
-pub(super) fn patch_v4a(text: &str, resolve: &dyn Fn(&str) -> String) -> PatchResult {
+/// Applies the V4A patch `text` whose header paths `resolve` turns into the paths of the files,
+/// following links in the last component too unless its second argument is set, as for a Delete and
+/// the source of a Move: every operation is validated before the first one is applied.
+pub(super) fn patch_v4a(text: &str, resolve: &dyn Fn(&str, bool) -> String) -> PatchResult {
     let operations = match parse(text, resolve) {
         Ok(operations) => operations,
         Err(e) => return PatchResult::failed(format!("Failed to parse patch: {e}")),
@@ -480,7 +499,10 @@ fn apply_add(op: &Operation) -> Result<String, String> {
     ))
 }
 
+/// Removes the entry at `path`; the diff that empties the file, or only a note for a link, whose
+/// target stays.
 fn apply_delete(path: &str) -> Result<String, String> {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
     let content =
         read_raw(path, false).map_err(|_| format!("Cannot delete {path}: file not found"))?;
     match fs::remove_file(path) {
@@ -495,7 +517,7 @@ fn apply_delete(path: &str) -> Result<String, String> {
     }
     let lines: Vec<&str> = py_splitlines(&content, true).collect();
     let diff = difflib::unified_diff(&lines, &[], &format!("a/{path}"), "/dev/null");
-    Ok(if diff.is_empty() {
+    Ok(if is_link || diff.is_empty() {
         format!("# Deleted: {path}")
     } else {
         diff

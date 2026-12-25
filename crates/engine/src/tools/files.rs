@@ -16,8 +16,8 @@ use super::repr::repr;
 use super::tracker::Shared;
 use super::{
     Args, Context, Interrupt, Output, PATCH, Tool, WRITE_FILE, difflib, fuzzy, is_py_space,
-    json_array, json_object, json_str, object_schema, py_splitlines, py_strip, realpath, resolve,
-    type_name, v4a,
+    json_array, json_object, json_str, normalize, object_schema, py_splitlines, py_strip, realpath,
+    resolve, type_name, v4a,
 };
 
 /// `write_file`; a write makes the next `read_file` of the path return its content again.
@@ -230,8 +230,8 @@ impl Patch {
     /// Applies the V4A patch `body` whose header paths resolve against `cwd`; `path`, when
     /// given, counts among the files it reports.
     fn v4a(&self, path: Option<&str>, body: &str, cwd: &Path) -> Output {
-        let mut paths: Vec<&str> = path.into_iter().collect();
-        for header in v4a::header_paths(body) {
+        let mut paths: Vec<(&str, bool)> = path.into_iter().map(|path| (path, false)).collect();
+        for (header, entry) in v4a::header_paths(body) {
             if header.split('/').any(|part| part == "..") {
                 return Output::error(format!(
                     "V4A patch header contains '..' traversal: {}. Use the agent's cwd-relative \
@@ -240,13 +240,24 @@ impl Patch {
                     repr(header)
                 ));
             }
-            paths.push(header);
+            paths.push((header, entry));
         }
-        let resolved_of = |raw: &str| realpath(&resolve(cwd, raw)).display().to_string();
+        let resolved_of = |raw: &str, entry: bool| {
+            let path = resolve(cwd, raw);
+            let path = if entry {
+                entry_path(&path)
+            } else {
+                realpath(&path)
+            };
+            path.display().to_string()
+        };
         let result = v4a::patch_v4a(body, &resolved_of);
         let mut fields = result.fields();
         let Some(error) = result.error else {
-            let resolved: Vec<String> = paths.into_iter().map(resolved_of).collect();
+            let resolved: Vec<String> = paths
+                .into_iter()
+                .map(|(path, entry)| resolved_of(path, entry))
+                .collect();
             fields.set(
                 "files_modified",
                 json_array(resolved.iter().map(|p| json_str(p))),
@@ -360,6 +371,16 @@ struct Patched {
     diff: String,
     /// Why nothing was written: the edit is already in the file.
     note: Option<String>,
+}
+
+/// The path of the directory entry `path` names: links are followed in its parent only, so a link
+/// itself can be removed or renamed.
+fn entry_path(path: &Path) -> PathBuf {
+    let path = normalize(path);
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => realpath(parent).join(name),
+        _ => path,
+    }
 }
 
 /// Makes the edit, `old` replaced by `new` once or everywhere, in the file at `resolved`, shown to
