@@ -1894,6 +1894,51 @@ fn write_file_keeps_crlf_line_endings_and_the_byte_order_mark_of_the_file_it_rep
     }
 }
 
+#[test]
+fn patch_keeps_an_escape_that_is_part_of_the_source() {
+    let dir = Scratch::new();
+    let cases = [
+        // The matched text holds the escape next to a real tab.
+        (
+            "func a() {\n\tfmt.Println(\"a\\tb\")\n}\n",
+            "\tfmt.Println(\"a\\tb\")",
+            "\tfmt.Println(\"a\\tc\")",
+            "func a() {\n\tfmt.Println(\"a\\tc\")\n}\n",
+        ),
+        // The new text brings the escape beside a real tab.
+        (
+            "func a() {\n\tfmt.Println(\"a\")\n}\n",
+            "\tfmt.Println(\"a\")",
+            "\tfmt.Println(\"a\\tb\")",
+            "func a() {\n\tfmt.Println(\"a\\tb\")\n}\n",
+        ),
+        (
+            "a = \"x\\r\"\r\nb = 1\r\n",
+            "a = \"x\\r\"\r\nb = 1",
+            "a = \"y\\r\"\nb = 2",
+            "a = \"y\\r\"\r\nb = 2\r\n",
+        ),
+        // Escapes in place of the indentation, in a region with real tabs only.
+        (
+            "func a() {\n\tx := 1\n}\n",
+            "\tx := 1",
+            "\\tx := 2",
+            "func a() {\n\tx := 2\n}\n",
+        ),
+    ];
+    for (content, old, new, after) in cases {
+        fs::write(dir.path("f.go"), content).unwrap();
+        let value = json!({"path": "f.go", "old_string": old, "new_string": new});
+        let out = run(&dir.0, "patch", value);
+        assert!(!out.is_error, "{new:?}: {out:?}");
+        assert_eq!(
+            fs::read_to_string(dir.path("f.go")).unwrap(),
+            after,
+            "{new:?}"
+        );
+    }
+}
+
 /// The output of `call` on a thread of its own, or none when it does not end within `limit`; a
 /// call that hangs then ends with the test's process.
 fn within(limit: Duration, call: impl FnOnce() -> Output + Send + 'static) -> Option<Output> {

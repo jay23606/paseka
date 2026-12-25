@@ -297,18 +297,18 @@ fn reindent_replacement(file_region: &str, old: &str, new: &str) -> String {
 }
 
 /// `\t` and `\r` in `new` become a tab and a carriage return where the matched file text holds
-/// that control character.
+/// that control character, for a model that sent escapes in its place: not where that text also
+/// holds the escape itself, as source code does, or `new` also holds the control character.
 fn maybe_unescape_new_string(new: &str, content: &str, matches: &[Span]) -> String {
     if !new.contains("\\t") && !new.contains("\\r") {
         return new.to_owned();
     }
     let regions = matched_regions(content, matches);
     let mut out = new.to_owned();
-    if out.contains("\\t") && regions.contains('\t') {
-        out = out.replace("\\t", "\t");
-    }
-    if out.contains("\\r") && regions.contains('\r') {
-        out = out.replace("\\r", "\r");
+    for (escape, control) in [("\\t", "\t"), ("\\r", "\r")] {
+        if regions.contains(control) && !regions.contains(escape) && !new.contains(control) {
+            out = out.replace(escape, control);
+        }
     }
     out
 }
