@@ -766,7 +766,7 @@ fn a_views_identical_calls_go_once_in_one_batch() {
 fn the_client_converts_no_epoch() {
     // Times are shown as the plugin or the API writes them in the install's zone (ADR-0130
     // section 4); a Date of Unix seconds would show them in the browser's zone.
-    for name in ["/app.js", "/views.js", "/calendar.js"] {
+    for name in ["/app.js", "/views.js", "/calendar.js", "/people.js"] {
         let text = asset_text(name);
         for banned in [
             "* 1000",

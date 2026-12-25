@@ -69,7 +69,7 @@ in that computer's browser. The bot's reply says so when its link is a loopback 
 ## Today, the calendar, Agents and Plugins
 
 The dashboard has one dark look and its sections on top: Today with the count of what waits for
-you, Goals, Agents, Plugins and Settings. The calendar opens from Today, a plugin's page from Plugins.
+you, Goals, People, Agents, Plugins and Settings. The calendar opens from Today, a plugin's page from Plugins.
 
 Today is your day: the date, the link to the calendar and one line (what is due today and tomorrow,
 the questions waiting), then a row of tiles for today's food, steps, sleep and weight. A tile has the
@@ -113,6 +113,30 @@ with whose it is; an empty day or step means none. After every change the goal i
 page shows what the server has; a refusal or a lost connection is said on the goal, with what you typed
 kept in the form. Closed goals are read only when you turn on "Show closed goals". The page says when
 older goals are not shown, and when the goals cannot be read, with a button to try again.
+
+People shows everyone the assistant's garden knows, a tile each with the name, the first lines of the
+summary when there is one, and a star. The important people come first. The field on top searches names
+and other names as you type; the search stays in the page's address. The page says how many people there
+are and loads more on "Show more". The star marks a person as important or takes the mark away, on the
+tile and on the card. It is locked while the mark is saved, and a refusal or a lost connection is said
+beside it with the mark the server has. A person marked on the list moves to the top when the list is
+read again.
+
+A tile opens the person's card, which has an address of its own; the address of someone merged into
+another person opens that person's card. On top are the summary with the time it was written, what is
+known now, each value with its source and the day a source last said it, and the live goals with this
+person, which lead to Goals. Below, folded and counted, are:
+
+- all facts, current, upcoming and past, each with its dates and source;
+- other versions of a value that has more than one;
+- open contradictions with their reason;
+- "Not confirmed for long": values no source has said for over two years. They stand only there, not
+  among what is known now nor in the list of current facts, which says how many it leaves out.
+
+A source is a link only when it is an `https://` address. The card changes no fact. What is missing
+(a summary, facts, goals) is said in words, and so is a list the server cut. When the garden is off or
+cannot be read, the page or the part of the card that needs it says why, with a button to try again when
+that can help.
 
 The calendar shows those layers (food, sport and steps, sleep, weight, finances, goals and deadlines,
 important days) as a week matrix, green for met, amber for missed, grey for no data, with the total

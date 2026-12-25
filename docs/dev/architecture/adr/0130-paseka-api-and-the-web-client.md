@@ -173,13 +173,13 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 
 - Vanilla JS and CSS, no build step, no npm dependency, no CDN, no web font: `index.html`,
   `app.js` (pages and routing), `views.js` (the component renderers), `calendar.js` (ADR-0187),
-  `i18n.js`, `base.css` and `icon.svg`, under `crates/dashboard/src/web/`,
+  `people.js` (People and a person's card), `i18n.js`, `base.css` and `icon.svg`, under `crates/dashboard/src/web/`,
   embedded as deflate streams made at build time (ADR-0196) and served with their sha256 as a
   strong `ETag`,
   `Cache-Control: no-cache` and a `Content-Security-Policy` of `default-src 'self'` (no inline
   script, no inline style attribute set by markup, no frame ancestors).
-- The sections are on top: Today (`#/`) with the count of what waits, Goals, Agents,
-  Plugins and Settings.
+- The sections are on top: Today (`#/`) with the count of what waits, Goals, People,
+  Agents, Plugins and Settings.
   The calendar is linked from Today, the page of each plugin that is on, developer ones included,
   from Plugins.
 - Plugins (`#/functions`) is a tile per plugin, developer ones in a block apart: its title, switch, summary,
@@ -188,7 +188,7 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   Today's tiles do (ADR-0187 section 4), and nothing for a plugin without days. The answer's refusal of a
   plugin and the reason of a package that does not load (`refused`) stand on that plugin's tile, a failed
   `days` in one line above the tiles, which stay.
-- Hash routing: `#/` Today, `#/goals`, `#/calendar` and `#/day/<day>` (ADR-0187), `#/agents`, `#/board` (section 8), `#/functions` (Plugins), `#/tab/<plugin>` (a plugin's page), `#/settings`, `#/settings/plugins` and `#/settings/plugins/<plugin>` (section 10), `#/settings/models` (section 9), `#/settings/secretary`
+- Hash routing: `#/` Today, `#/goals`, `#/people` with the search as `?q=`, `#/people/<id>`, `#/calendar` and `#/day/<day>` (ADR-0187), `#/agents`, `#/board` (section 8), `#/functions` (Plugins), `#/tab/<plugin>` (a plugin's page), `#/settings`, `#/settings/plugins` and `#/settings/plugins/<plugin>` (section 10), `#/settings/models` (section 9), `#/settings/secretary`
   and `#/settings/secretary/<plugin>/<id>` (section 6; the former `#/advanced` paths redirect there), `#/login/<token>`.
 - Goals (`#/goals`, ADR-0189) shows the live goals in columns by the owner of the next step (`owner`, `agent`,
   `third_party`, none), those in `looks_done` in a group that asks to confirm, and `done` and `rejected` behind a
@@ -197,6 +197,21 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   After each `state` or `edit` request, whatever its outcome, the page
   reads the goal again and shows that answer; until then the goal's controls are locked. A list with `cut` says that
   older goals are not shown, and a failed read is shown as such with a retry, never as an empty list.
+- People (`#/people`) is a tile per person of `GET /api/people` in the garden's order, 50 a page, the next one on
+  demand, with the total. The search goes to the server 300 ms after the last key, and only the newest search's
+  answer is shown. The star posts `important` and is locked until the garden has said the mark: the accepted
+  answer's, or after a refusal or a lost answer the one of a new `GET /api/people/<id>`, with words beside the star.
+  A tile keeps its place until the list is read again; after a cleared mark the next page starts as many people
+  earlier as marks were cleared, each person shown once, so that nobody is skipped.
+- A person's card (`#/people/<id>`, `<id>` percent-encoded, also one merged away) shows the summary with
+  `written_local`, the attributes that are not `unconfirmed` with `stated_local`, and the goals of
+  `GET /api/people/<id>/goals`, one list per live state as on Goals, each linked to `#/goals`. Under them are folds with
+  their counts: the facts by part, 50 a page, read when the fold opens; the `others` of the attributes, their texts
+  found in the pages of `current`; the contradictions with the judge's `note`, else the words of `reason`; and the
+  `unconfirmed` attributes, whose facts the list of current facts leaves out with their number.
+  Every `_cut` flag is said. The page changes no fact.
+- On both, a failed read says its reason, whole or for its part alone, and offers a retry unless the refusal is
+  one that stays (`not_configured`, `not_found`, `invalid`, `invalid_request`, `unknown_method`, `forbidden`).
 - A plugin's page is rendered only from its `views/web.json` spec through one renderer per C12
   component (`stat`, `ledger`, `matrix`, `series`, `list`, `waiting`, `form`, `catalogue`,
   `settings`); there is no page written for one plugin. `stat` shows a dash for `null`

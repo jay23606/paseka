@@ -7,12 +7,9 @@
 // from one answer and its goals from home's `goals`, each refusal as a line that leaves the other blocks; a past
 // day's page lists the layers with links into the plugins on that day and draws its summary (ADR-0188); Agents is the
 // board, off Today.
-// usage: node calendar_node.mjs <dir of i18n.js, views.js, calendar.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node calendar_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, loadClient, makeDocument } from './dom.mjs';
 
 const dir = process.argv[2];
 const TODAY = '2026-12-17'; // a Thursday
@@ -149,7 +146,6 @@ const sandbox = {
   localStorage: { getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; }, setItem: function (k, v) { store[k] = String(v); } },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function go(hash) {
@@ -160,7 +156,7 @@ async function go(hash) {
 const main = document.getElementById('main');
 const C = function () { return sandbox.window.PasekaCalendar; };
 
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 // ---------- the week setting, pure ----------
@@ -322,7 +318,7 @@ function tones(row) {
   check(main.querySelector('section.bcol') === null, 'the agents\' work is not on Today');
   const nav = document.getElementById('nav');
   const labels = nav.querySelectorAll('a.tab').map(function (a) { return a.textContent; });
-  check(labels.join(' ') === 'Today1 Goals Agents Plugins Settings', 'the sections, Today with its waiting count, got ' + labels.join(' '));
+  check(labels.join(' ') === 'Today1 Goals People Agents Plugins Settings', 'the sections, Today with its waiting count, got ' + labels.join(' '));
   const calendar = main.querySelector('a.today-calendar');
   check(calendar && calendar.getAttribute('href') === '#/calendar', 'Today links to the calendar');
 }

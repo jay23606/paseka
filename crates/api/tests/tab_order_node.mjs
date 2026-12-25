@@ -4,12 +4,9 @@
 // small, red only when out of its target), the day's meals, the Monday-to-Sunday week, no catalogue, no 30-day chart
 // and no weight; a week table shows the day, energy and protein until "In detail"; a date names its month; a table
 // of months heads its first column "Month".
-// usage: node tab_order_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node tab_order_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, block, makeDocument, stat, webView } from './dom.mjs';
+import { Node, Element, block, loadClient, makeDocument, stat, webView } from './dom.mjs';
 
 const dir = process.argv[2];
 const NUTRITION = { name: 'nutrition', version: '0.5.0', class: 'product', enabled: true, title: 'Nutrition', summary: 'Meals.', has_program: true, tabs: ['web'], settings_count: 0, reads: [], writes: [] };
@@ -100,7 +97,6 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function go(hash) { sandbox.location.hash = hash; (listeners.hashchange || []).forEach(function (fn) { fn({}); }); await settle(); }
@@ -108,7 +104,7 @@ const main = document.getElementById('main');
 function headCells(b) { const t = b.querySelector('table.matrix'); const head = t ? t.querySelector('thead') : null; return head ? head.querySelectorAll('th') : []; }
 function outParts(b) { return b.querySelectorAll('span.sum-part').filter(function (p) { return p.classList.contains('is-out'); }).map(function (p) { return p.textContent; }); }
 
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 // The nutrition tab: the summary, the meals, the week and the questions, in this order; no catalogue, chart or weight.

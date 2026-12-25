@@ -4,12 +4,9 @@
 // plugin of class `connector` has its page under Connectors with its settings view and is on neither the
 // Plugins page nor in Settings → Plugins, while the Plugins page links to the page of each product and developer
 // plugin that is on.
-// usage: node connectors_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node connectors_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, makeDocument, withAttr } from './dom.mjs';
+import { Node, Element, loadClient, makeDocument, withAttr } from './dom.mjs';
 
 const PLUGINS = [
   { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts and their goals.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: [], writes: [] },
@@ -82,7 +79,6 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function runTimers() { while (timers.length) { timers.shift()(); await settle(); } }
@@ -97,7 +93,7 @@ function currentSubtab() { const a = withAttr(main, 'aria-current', 'page')[0]; 
 let release = null;
 routes['GET /api/connectors'] = function () { return new Promise(function (r) { release = function () { r({ body: CONNECTORS }); }; }); };
 const dir = process.argv[2];
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 check(currentSubtab() === 'Connectors', 'the Connectors sub-tab is current, got ' + currentSubtab());
 check(!status().hidden && status().textContent.indexOf('Checking the connectors') === 0, 'a loading line shows while the checks run, got «' + status().textContent + '»');

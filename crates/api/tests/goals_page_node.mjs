@@ -3,7 +3,7 @@
 // usage: node goals_page_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, refusal, runTests, withAttr } from './dom.mjs';
+import { openClient, refusal, runTests, shell, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const entry = function (id, text, source, link) { return Object.assign({ id, aim: 1, at: 1894000000 + id, text, source }, link ? { link } : {}); };
@@ -41,12 +41,9 @@ const GOALS = function () {
 
 // A page over `goals`. `on(method, target, body, apply)` may answer first; `apply()` makes the store's own answer.
 async function open(goals, on) {
-  const shell = {
-    '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings: { today: TODAY }, plugins: [] },
-    '/api/settings': { today: TODAY }, '/api/plugins': [],
-  };
+  const common = shell(TODAY);
   const store = function (method, target, body) {
-    if (shell[target]) return { body: shell[target] };
+    if (common[target]) return { body: common[target] };
     const listed = /^\/api\/goals\?state=(\w+)$/.exec(target);
     if (listed) return { body: { aims: goals.filter(function (g) { return g.state === listed[1]; }), cut: false } };
     const [, id, what] = /^\/api\/goals\/(\d+)(?:\/(state|edit))?$/.exec(target);

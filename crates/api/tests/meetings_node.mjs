@@ -3,7 +3,7 @@
 // usage: node meetings_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, refusal, runTests } from './dom.mjs';
+import { openClient, refusal, runTests, shell } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const MEETINGS = '/api/days/' + TODAY + '/meetings';
@@ -17,13 +17,10 @@ const FAILED = { body: { date: TODAY, state: 'failed', reason: 'the calendar did
 
 // Today with `answer()` as the meetings' answer and `home` as the rest of the page's data.
 async function open(answer, home) {
-  const shell = {
-    '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings: { today: TODAY }, plugins: [] },
-    '/api/settings': { today: TODAY }, '/api/plugins': [], '/api/home': Object.assign({}, HOME, home),
-  };
+  const answers = Object.assign({ '/api/home': Object.assign({}, HOME, home) }, shell(TODAY));
   const client = await openClient(process.argv[2], '#/', function (method, target) {
     if (target === MEETINGS) return answer();
-    return { body: shell[target] || { plugins: [], aims: [] } };
+    return { body: answers[target] || { plugins: [], aims: [] } };
   });
   client.box = function () { return client.main.querySelector('section.blk-meetings'); };
   client.said = function () { return client.box().querySelectorAll('p').map(function (p) { return p.textContent; }); };

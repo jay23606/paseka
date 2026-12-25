@@ -1,6 +1,6 @@
-// The paseka dashboard (ADR-0130 section 5): hash routing over the pages Today, the calendar, Goals, Agents,
-// Plugins, a page per enabled plugin drawn from its view spec, and Settings. The logic lives behind
-// /api/; this file only shows it.
+// The paseka dashboard (ADR-0130 section 5): hash routing over the pages Today, the calendar, Goals, People
+// (`people.js`), Agents, Plugins, a page per enabled plugin drawn from its view spec, and Settings. The logic lives
+// behind /api/; this file only shows it.
 'use strict';
 
 (function () {
@@ -9,6 +9,12 @@
   const C = window.PasekaCalendar;
   const t = I.t;
   const h = V.h;
+  const P = window.PasekaPeople({
+    api: api, page: page, block: block, foldBlock: foldBlock, fillBox: fillBox, readFailed: readFailed, focusLost: focusLost,
+    unanswered: unanswered, dayText: dayText, capitalize: capitalize, tOr: tOr,
+    aimSource: aimSource, aimMarks: aimMarks, aimOrder: aimOrder, stepText: stepText, logicalToday: logicalToday,
+    liveAims: function (base) { return readAims(LIVE_AIMS, base); },
+  });
 
   // The assistant's settings, its prompts behind the warning: a part of Settings (owner 2026-12-01), once the top tab "Advanced".
   const SECRETARY = '#/settings/secretary';
@@ -265,7 +271,7 @@
   }
 
   function route() {
-    return decodeURIComponent(hashSplit()[0]).split('/').filter(Boolean);
+    return hashSplit()[0].split('/').filter(Boolean).map(decodeURIComponent);
   }
 
   // The parameters of the hash's query, such as `#/settings/connectors?connector=google&outcome=granted`.
@@ -295,6 +301,7 @@
     V.append(nav, [
       navLink('#/', [t('nav_home'), count], ['', 'calendar', 'day'].indexOf(at) >= 0),
       navLink('#/goals', t('nav_goals'), at === 'goals'),
+      navLink('#/people', t('nav_people'), at === 'people'),
       navLink('#/agents', t('nav_agents'), at === 'agents' || at === 'board'),
       navLink('#/functions', t('nav_plugins'), at === 'functions' || at === 'tab'),
       navLink('#/settings', t('nav_settings'), at === 'settings'),
@@ -330,6 +337,33 @@
 
   function block(title, cls) {
     return h('section.blk' + (cls || ''), null, title ? h('h2.h2', { text: title }) : null);
+  }
+
+  // A block folded under its title and a count: its element, where the count goes and the box of its body.
+  function foldBlock(title, cls) {
+    const count = h('span.bcol-count');
+    const box = h('div.fold-body');
+    const el = h('details.blk.blk-fold' + (cls || ''), null, h('summary.bcol-head', null, h('span', { text: title }), count), box);
+    return { el: el, count: count, box: box };
+  }
+
+  // Fills `box` with what `draw` makes of the answer of `read`, or with what `failed(err, retry)` makes of its failure;
+  // `again` after a press in the box, which then keeps the keyboard's place.
+  function fillBox(box, read, draw, failed, again) {
+    const show = function (shown, place) {
+      V.clear(box);
+      V.append(box, shown);
+      if (!again || !focusLost()) return;
+      box.setAttribute('tabindex', '-1');
+      (place() || box).focus({ preventScroll: true });
+      if (focusLost()) document.getElementById('main').focus({ preventScroll: true });
+    };
+    V.clear(box);
+    box.appendChild(h('p.muted', { role: 'status', text: t('loading') }));
+    read().then(function (answer) { show(draw(answer), function () { return box; }); }).then(null, function (err) {
+      if (err.status === 401) return;
+      show(failed(err, function () { fillBox(box, read, draw, failed, true); }), function () { return box.querySelector('button'); });
+    });
   }
 
   function hostDown(main) {
@@ -614,9 +648,7 @@
   // board snapshot (`board_refreshing`), both are asked again once, two seconds later.
   function agentsNext(main, onDone) {
     const refused = h('p.notice.notice-warn', { text: t('home_unavailable') });
-    const count = h('span.bcol-count');
-    const box = h('div.home-box');
-    const fold = h('details.blk.agents-next', null, h('summary.bcol-head', null, h('span', { text: t('home_next') }), count), box);
+    const { el: fold, count, box } = foldBlock(t('home_next'), '.agents-next');
     refused.hidden = true;
     fold.hidden = true;
     V.append(main, [refused, fold]);
@@ -735,7 +767,7 @@
     const meetings = block(t('today_meetings'), '.blk-meetings');
     const meetingsBox = h('div.today-meetings-box');
     meetings.appendChild(meetingsBox);
-    loadMeetings(today, meetingsBox, false);
+    loadMeetings(today, meetingsBox);
     V.append(main, [tilesBox, h('div.today-cols', null, h('div.today-left', null, waiting, week), h('div.today-right', null, meetings, goals))]);
     // The summary line: the deadlines of today and tomorrow and the questions waiting, as each answer comes.
     const counts = { due: null, waiting: null };
@@ -881,21 +913,9 @@
     return read.answer;
   }
 
-  // Fills `box` with the meetings of `day`; `again` after "Try again", which then keeps the keyboard's place.
-  function loadMeetings(day, box, again) {
-    V.clear(box);
-    box.appendChild(h('p.muted', { role: 'status', text: t('loading') }));
-    readMeetings(day).then(function (answer) {
-      const shown = meetingsShown(answer);
-      V.clear(box);
-      V.append(box, shown);
-      if (again && focusLost()) document.getElementById('main').focus({ preventScroll: true });
-    }).then(null, function (err) {
-      if (err.status === 401) return;
-      V.clear(box);
-      const failed = readFailed(t('today_meetings_failed', { m: err.message }), function () { loadMeetings(day, box, true); });
-      box.appendChild(failed);
-      if (again && focusLost()) failed.querySelector('button').focus();
+  function loadMeetings(day, box) {
+    fillBox(box, function () { return readMeetings(day); }, meetingsShown, function (err, retry) {
+      return readFailed(t('today_meetings_failed', { m: err.message }), retry);
     });
   }
 
@@ -943,7 +963,9 @@
   const CLOSED_AIMS = ['done', 'rejected'];
   const AIM_COLUMNS = ['owner', 'agent', 'third_party', 'none'];
 
-  function aimsPath(st) { return '/api/goals?state=' + st; }
+  const AIMS = '/api/goals';
+
+  function aimsPath(st, base) { return base + '?state=' + st; }
 
   function aimClosed(goal) { return CLOSED_AIMS.indexOf(goal.state) >= 0; }
 
@@ -961,9 +983,9 @@
     return b.id - a.id;
   }
 
-  // The goals of `states`, one request a state: a list of every state would let closed goals crowd out live ones.
-  function readAims(states) {
-    return Promise.all(states.map(function (st) { return api('GET', aimsPath(st)); })).then(function (answers) {
+  // The goals of `states` at `base`, one request a state: a list of every state would let closed goals crowd out live ones.
+  function readAims(states, base) {
+    return Promise.all(states.map(function (st) { return api('GET', aimsPath(st, base)); })).then(function (answers) {
       if (!answers.every(function (a) { return a && Array.isArray(a.aims); })) throw new Error(t('aim_odd_answer'));
       return {
         aims: answers.reduce(function (all, a) { return all.concat(a.aims); }, []),
@@ -972,21 +994,26 @@
     });
   }
 
+  // A date in words, with its year when that is not the current one.
+  function dayText(day) {
+    const year = day.slice(0, 4);
+    return V.dayLabel(day, true) + (year === logicalToday().slice(0, 4) ? '' : ' ' + year);
+  }
+
   // A goal's marks: overdue, today or tomorrow by the owner's logical day, the due day, and the draft or closed state.
   function aimMarks(goal, today) {
     const marks = [];
     if (goal.due) {
       const kind = aimClosed(goal) ? null : goal.due < today ? 'overdue' : goal.due === today ? 'today' : goal.due === C.addDays(today, 1) ? 'tomorrow' : null;
-      const year = goal.due.slice(0, 4);
       if (kind) marks.push(dueMark(kind));
-      marks.push(h('span.small.aim-due', { text: t('aim_due', { d: V.dayLabel(goal.due, true) + (year === today.slice(0, 4) ? '' : ' ' + year) }) }));
+      marks.push(h('span.small.aim-due', { text: t('aim_due', { d: dayText(goal.due) }) }));
     }
     if (goal.state === 'draft') marks.push(draftMark());
     if (aimClosed(goal)) marks.push(h('span.due', { text: t('aim_state_' + goal.state) }));
     return marks.length ? h('p.aim-marks', null, marks) : null;
   }
 
-  // A source of a goal: a link when it opens at an `https` address, else its name.
+  // A source of a goal or a fact: a link when it opens at an `https` address, else its name.
   function aimSource(x) {
     const url = V.safeUrl(x.link);
     return url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: url }) : h('span', { text: x.source });
@@ -1037,11 +1064,14 @@
     return { el: el, first: first, typed: function () { return step ? { text: first.value, owner: owner.value } : first.value; } };
   }
 
-  // A failed read: why, and a button that reads again.
+  // A failed read: why, and a button that reads again; none without `again`.
   function readFailed(text, again) {
     return h('div.notice.notice-warn.read-failed', null, h('p', { text: text }),
-      h('button.btn.btn-small', { type: 'button', text: t('read_again'), onclick: again }));
+      again ? h('button.btn.btn-small', { type: 'button', text: t('read_again'), onclick: again }) : null);
   }
+
+  // Whether a change has no answer, so it may have been made: `unavailable` is a daemon behind the API not answering in time.
+  function unanswered(err) { return err.code === 'network' || err.code === 'unavailable'; }
 
   function focusLost() { return !document.activeElement || document.activeElement === document.body; }
 
@@ -1243,8 +1273,7 @@
         read(item, t('aim_saved'), back);
       }, function (err) {
         if (err.status === 401) return;
-        // `unavailable` is the plugin host not answering in time: the change may have been made.
-        if (err.code === 'network' || err.code === 'unavailable') read(item, t('aim_lost'), back, t('aim_shown_true'));
+        if (unanswered(err)) read(item, t('aim_lost'), back, t('aim_shown_true'));
         else read(item, t('aim_refused', { m: err.message }), back);
       });
     };
@@ -1283,7 +1312,7 @@
     const load = function (again) {
       V.clear(top);
       top.appendChild(h('p.muted', { text: t('loading') }));
-      readAims(LIVE_AIMS).then(function (found) {
+      readAims(LIVE_AIMS, AIMS).then(function (found) {
         V.clear(top);
         if (found.cut) top.appendChild(h('p.notice', { text: t('aim_cut') }));
         seen.live = true;
@@ -1312,7 +1341,7 @@
       tally();
       if (!closedSwitch.checked) return;
       closedTop.appendChild(h('p.muted', { text: t('loading') }));
-      readAims(CLOSED_AIMS).then(function (found) {
+      readAims(CLOSED_AIMS, AIMS).then(function (found) {
         if (turn !== closedTurn) return;
         V.clear(closedTop);
         if (found.cut) closedTop.appendChild(h('p.notice', { text: t('aim_cut') }));
@@ -1745,7 +1774,8 @@
     if (p === '') {
       prefetch('/api/home');
       if (logicalToday()) prefetch(daysPath(C.week('rolling', logicalToday()).from, logicalToday()));
-    } else if (p === 'goals') LIVE_AIMS.forEach(function (st) { prefetch(aimsPath(st)); });
+    } else if (p === 'goals') LIVE_AIMS.forEach(function (st) { prefetch(aimsPath(st, AIMS)); });
+    else if (p === 'people') prefetch(P.firstPath(parts[1], routeQuery().q));
     else if (p === 'calendar' && logicalToday()) prefetch(daysPath(calendarRange(parts, logicalToday()).range.from, calendarRange(parts, logicalToday()).range.to));
     else if (p === 'board' && parts[1]) prefetch('/api/board/card/' + encodeURIComponent(parts[1]));
     else if (p === 'board' || p === 'agents') prefetch('/api/board');
@@ -2898,6 +2928,10 @@
       case 'calendar': renderCalendar(parts); break;
       case 'day': renderDay(parts[1] || ''); break;
       case 'goals': renderGoals(); break;
+      case 'people':
+        if (parts[1]) P.renderPerson(parts[1]);
+        else P.renderPeople(routeQuery().q);
+        break;
       case 'agents': renderBoard(); break;
       case 'board':
         if (parts[1] && state.session.board) renderBoardCard(parts[1]);
@@ -2972,8 +3006,8 @@
     if (parts[0] === 'login') { render(); return; }
     if (parts[0] !== 'tab') state.day = null;
     prefetchPage(parts);
-    // Today, the goals, the calendar and a day page read the logical today, which the shell's settings give.
-    if (!parts.length || parts[0] === 'functions' || parts[0] === 'tab' || parts[0] === '' || parts[0] === 'goals' || parts[0] === 'calendar' || parts[0] === 'day' || (parts[0] === 'settings' && (parts[1] === 'plugins' || parts[1] === 'connectors'))) {
+    // Today, the goals, a person's card, the calendar and a day page read the logical today, which the shell's settings give.
+    if (!parts.length || parts[0] === 'functions' || parts[0] === 'tab' || parts[0] === '' || parts[0] === 'goals' || (parts[0] === 'people' && parts[1]) || parts[0] === 'calendar' || parts[0] === 'day' || (parts[0] === 'settings' && (parts[1] === 'plugins' || parts[1] === 'connectors'))) {
       refreshShell().then(render, render);
     } else {
       render();

@@ -7,6 +7,7 @@ import vm from 'node:vm';
 
 export class Node {
   constructor() { this.parentNode = null; this.childNodes = []; }
+  get isConnected() { return this.parentNode ? this.parentNode.isConnected : this instanceof Element && this.tagName === 'HTML'; }
   get firstChild() { return this.childNodes[0] || null; }
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
   removeChild(c) { const i = this.childNodes.indexOf(c); if (i < 0) throw new Error('not a child'); this.childNodes.splice(i, 1); c.parentNode = null; return c; }
@@ -101,6 +102,12 @@ export function stat(value, unit, state = 'unknown', target = null, note) { retu
 // The API's answer that refuses a request.
 export function refusal(status, code, message) { return { status, body: { refusal: { code, message } } }; }
 
+// The answers every page asks for, on the logical day `today` with `plugins`, by path.
+export function shell(today, plugins = []) {
+  const settings = { today };
+  return { '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings, plugins }, '/api/settings': settings, '/api/plugins': plugins };
+}
+
 // A plugin of `GET /api/plugins`: a product that is on, with a page and one setting, changed by `more`.
 export function plugin(name, more) {
   return Object.assign({ name, version: '1.0.0', class: 'product', enabled: true, title: 'The ' + name, summary: 'What it does.', tabs: ['web'], settings_count: 1, reads: [], writes: [] }, more);
@@ -116,9 +123,15 @@ export async function runTests(title, tests) {
   console.log(title + ': all checks hold');
 }
 
+// Runs the client's files of `dir` in the page `window`, in the order of `index.html`.
+export function loadClient(dir, window) {
+  vm.createContext(window);
+  for (const name of ['i18n.js', 'views.js', 'calendar.js', 'people.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), window, { filename: name });
+}
+
 // The client of `dir` opened at `hash` in English. `answer(method, target, body)` gives `{status, body}`, a promise of
 // it, or a rejected promise for a lost connection; `target` is the path with its query less `lang`. `requests` holds
-// each request as `[method, target, body]`.
+// each request as `[method, target, body]`; a timer fires only once `pass(ms)` has moved the page's clock over it.
 export async function openClient(dir, hash, answer) {
   const document = makeDocument();
   document.documentElement.setAttribute('lang', 'en');
@@ -129,6 +142,9 @@ export async function openClient(dir, hash, answer) {
   }
   const requests = [];
   const listeners = {};
+  const timers = new Map();
+  let now = 0;
+  let lastTimer = 0;
   const fetch = async function (url, opts) {
     const target = url.replace(/[?&]lang=\w+$/, '');
     const sent = opts.body === undefined ? undefined : JSON.parse(opts.body);
@@ -142,8 +158,8 @@ export async function openClient(dir, hash, answer) {
     history: { replaceState: function (state, title, url) { window.location.hash = url; } },
     addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
     removeEventListener: function () {},
-    setTimeout: function () { return 0; },
-    clearTimeout: function () {},
+    setTimeout: function (fn, ms) { lastTimer += 1; timers.set(lastTimer, { fn, at: now + ms }); return lastTimer; },
+    clearTimeout: function (id) { timers.delete(id); },
     setInterval: function () { return 0; },
     clearInterval: function () {},
     confirm: function () { return true; },
@@ -151,14 +167,18 @@ export async function openClient(dir, hash, answer) {
     localStorage: { getItem: function () { return null; }, setItem: function () {} },
   };
   window.window = window;
-  vm.createContext(window);
-  for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), window, { filename: name });
+  loadClient(dir, window);
   const settle = async function () { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); };
   await settle();
   return {
     window, requests, settle,
     main: document.getElementById('main'),
     nav: document.getElementById('nav'),
+    pass: async function (ms) {
+      now += ms;
+      for (const [id, timer] of Array.from(timers)) if (timer.at <= now && timers.delete(id)) timer.fn();
+      await settle();
+    },
     // Presses the button `label` under `root`.
     pressIn: async function (root, label) {
       const button = root.querySelectorAll('button').find(function (b) { return b.textContent === label; });

@@ -4,7 +4,7 @@
 // usage: node nutrition_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { block, openClient, plugin, runTests, stat, texts, webView } from './dom.mjs';
+import { block, openClient, plugin, runTests, shell, stat, texts, webView } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const VIEW = webView(process.argv[2], 'nutrition');
@@ -50,10 +50,7 @@ const ANSWERS = { nutrition_day: DAY, nutrition_period: WEEK, nutrition_waiting:
 
 async function open() {
   const nutrition = plugin('nutrition');
-  const answers = {
-    '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings: { today: TODAY }, plugins: [nutrition] },
-    '/api/settings': { today: TODAY }, '/api/plugins': [nutrition], '/api/plugins/nutrition/view/web': VIEW,
-  };
+  const answers = Object.assign({ '/api/plugins/nutrition/view/web': VIEW }, shell(TODAY, [nutrition]));
   return openClient(process.argv[2], '#/tab/nutrition', function (method, target, body) {
     if (target === '/api/plugins/nutrition/calls') return { body: { results: body.calls.map(function (c) { return { status: 200, body: ANSWERS[c.tool] }; }) } };
     const one = target.split('/api/plugins/nutrition/call/')[1];

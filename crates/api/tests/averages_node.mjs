@@ -4,12 +4,9 @@
 // without today"; the averages are of finished days, so their `under` is red even in a week that holds today, `met` green,
 // no state plain, and a cell's title says how many days it averages and the goal it was judged against. A past week reads
 // "Total" and "Average". A day of the table is a button that makes it the page's day.
-// usage: node averages_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node averages_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, block, makeDocument, webView } from './dom.mjs';
+import { Node, Element, block, loadClient, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
 const WEB_VIEW = webView(dir, 'activity');
@@ -91,12 +88,11 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 const main = document.getElementById('main');
 
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 function foot() {
