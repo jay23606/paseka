@@ -32,6 +32,7 @@ const ANSWERS = {
   '/api/connectors/mail/authorize': { url: 'https://example.invalid/consent' },
   '/api/models': { chat: { current: 'one', default: 'one', editable: true, choices: [{ alias: 'one', model: 'm-1' }, { alias: 'two', model: 'm-2' }] }, routes: [], logins: [] },
   '/api/models/chat': { current: 'two' },
+  '/api/core-prompts': { prompts: [{ id: 'persona', kind: 'guidance', author: 'owner', enabled: true, pending: [] }] },
   '/api/core-prompts/persona': PROMPT,
   '/api/core-prompts/persona/restore': PROMPT,
   '/api/core-prompts/persona/decide': PROMPT,
@@ -157,6 +158,20 @@ const tests = {
       ['PUT', base, { text: 'mine' }], ['POST', base + '/restore', {}], ['POST', base + '/restore', { version: 1 }],
       ['POST', base + '/decide', { version: 3, confirm: true }], ['POST', base + '/decide', { version: 3, confirm: false }],
     ]);
+  },
+
+  async 'each page marks its sub-tab, and the prompts stand behind the warning'() {
+    for (const [hash, tab] of [
+      ['', '#/settings'], ['/plugins', '#/settings/plugins'], ['/plugins/alpha', '#/settings/plugins'],
+      ['/connectors', '#/settings/connectors'], ['/connectors/watch', '#/settings/connectors'],
+      ['/models', '#/settings/models'], ['/secretary', '#/settings/secretary'],
+    ]) {
+      await written('#/settings' + hash, function (p) {
+        const current = p.c.main.querySelector('nav.subtabs').querySelectorAll('a').filter(function (a) { return a.getAttribute('aria-current') === 'page'; });
+        assert.deepEqual(current.map(function (a) { return a.getAttribute('href'); }), [tab], hash);
+        assert.equal(p.c.main.querySelectorAll('p.warn').length, hash === '/secretary' ? 1 : 0, hash);
+      });
+    }
   },
 
   async 'the search saves a plugin\'s setting in place'() {

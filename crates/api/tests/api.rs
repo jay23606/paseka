@@ -1419,7 +1419,10 @@ fn the_assistants_settings_live_in_settings_with_the_warning() {
         .nth(1)
         .and_then(|rest| rest.split("\n  }\n").next())
         .expect("the prompts' page");
-    assert!(page.contains("settingsTabs(main, 'secretary')"), "{page}");
+    assert!(
+        page.contains("settingsPage('advanced', 'secretary')"),
+        "{page}"
+    );
     assert!(page.contains("warning()"), "the warning is gone: {page}");
     // An old link (Home's proposal, a bookmark) still opens the page.
     assert!(app.contains("case 'advanced':") && app.contains("SECRETARY + parts.slice(1)"));
@@ -1735,18 +1738,24 @@ fn the_settings_search_has_a_row_for_each_goal_nudge_setting() {
     }
     assert!(!i18n.contains("goals_tone"), "no tone row in the search");
     assert!(!i18n.contains("core_goal_nudges_tone_"), "no tone prompts");
-    let css = text("/base.css");
+    // Two columns of blocks 12 px apart keep the page within one 1440×900 screen.
     assert!(
-        css.contains(".blk-goals {"),
+        app.contains("h('div.col', null, time, goals)"),
         "the block's place on the page"
     );
-    // Live on 5wce with a real version string the page was 915 px tall at 24 px between the
-    // blocks; 16 px keeps it within one 1440×900 screen.
-    let wide = css
-        .lines()
-        .find(|l| l.starts_with("  .main[data-page=\"settings\"] { grid-template-columns"))
-        .expect("the settings' two columns");
-    assert!(wide.contains("row-gap: 16px"), "{wide}");
+    let css = text("/base.css");
+    let line = |start: &str| {
+        css.lines()
+            .find(|l| l.starts_with(start))
+            .unwrap_or_else(|| panic!("no {start}"))
+    };
+    let columns = line("  .cols { grid-template-columns");
+    assert!(
+        columns.contains("minmax(0, 1.6fr) minmax(0, 1fr)"),
+        "{columns}"
+    );
+    let gaps = line(".cols, .col {");
+    assert!(gaps.contains("gap: 12px"), "{gaps}");
 }
 
 #[test]
