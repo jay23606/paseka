@@ -17,13 +17,16 @@ check that looks at the fields of a card and sees that they contradict each othe
 ## Decision
 
 1. **What is read** (C7 0.30.0, `card_take`, additive). One person at a time: the owner, then the
-   important people, then those with `min_facts` or more usable facts, who have a fact not checked
+   people close to them, then those with `min_facts` or more usable facts, who have a fact not checked
    yet. The usable facts are those a summary may rest on (ADR-0199 section 7) and those of an
    attribute labelled `unconfirmed`, since an old city is what the check looks for. The answer
    holds the *core*, every such fact with an attribute, and up to `limit` facts not checked yet,
    newest first, each with its attribute and when it was said. A fact is checked once, against the
    core and the others of its window, so a card of thousands of facts is read in windows, over
    several nights if its money ends. `card_checked` (schema 26) keeps which facts were checked.
+   *Close* are the people the owner marked important and, of those with 50 current facts or more, the
+   20 with the most: an owner who marked nobody still has close people, and the garden knows most
+   about them. The bound keeps the questions few.
 
 2. **The check** (stage h of `paseka-engine night`, after the judge and the merges and before the
    summaries). A model reads the window and names findings: `duplicate`, `supersedes`,
@@ -47,7 +50,7 @@ check that looks at the fields of a card and sees that they contradict each othe
 
 4. **Questions** (`card_question`, `card_answer`). A contradiction or `other_person` found on a card
    is a row of `card_question` (schema 26). `card_question` answers one open question at a time,
-   the oldest about the owner first, then about important people, and the number open; those about
+   the oldest about the owner first, then about close people, and the number open; those about
    anyone else are kept and not asked. A question closes by itself once its digest item is closed
    or one of its facts is no longer current. `card_answer` applies the owner's words: `first` or
    `second` holds (the digest's `accept` and `reject`), `both` (the change is undone and the pair

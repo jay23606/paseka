@@ -45,6 +45,14 @@ const LATER_TOOLS: [&str; 8] = [
     "core_prompt_propose",
 ];
 
+/// The garden's tools of the core profile, after the others.
+const GARDEN_CORE_TOOLS: [&str; 4] = [
+    "garden_search",
+    "garden_review",
+    "garden_answer",
+    "garden_propose",
+];
+
 /// [`LATER_TOOLS`] of a turn with the garden and without the archive: `forget` and
 /// `archive_search` after `session_search`, no `archive_read`.
 const GARDEN_LATER_TOOLS: [&str; 10] = [
@@ -1556,15 +1564,7 @@ fn the_garden_core_profile_ends_every_prompt_as_it_stands_and_an_owner_turn_carr
 
     let tools = tool_names(&fake);
     assert_eq!(tools[5..15], GARDEN_LATER_TOOLS);
-    assert_eq!(
-        tools[15..],
-        [
-            "garden_search",
-            "garden_review",
-            "garden_answer",
-            "garden_propose"
-        ]
-    );
+    assert_eq!(tools[15..], GARDEN_CORE_TOOLS);
 }
 
 /// A garden answering every `search` with one fact about Anna.

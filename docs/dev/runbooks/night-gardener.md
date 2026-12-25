@@ -570,14 +570,15 @@ change.
 ## 6e. Stage h: the check of whole cards
 
 Stage h (ADR-0202) runs after the judges and before the summaries. It takes one person's card at a
-time (`card_take`): the owner, the people marked important, then everyone with at least
+time (`card_take`): the owner, the close people (those marked important and the 20 with the most
+facts, 50 at least), then everyone with at least
 `night.summary_min_facts` facts, as long as the card holds facts no check has read. The model sees
 those and every fact with an attribute, and names duplicates, facts a later one replaced, pairs that
 cannot both hold and facts about somebody else. All but the duplicates are then checked against the
 lines of the sources, read from the archive. `card_done` applies what stands by the rules of the
 judge: nothing is deleted, `reconcile_review` lists each change and `reconcile_undo` reverses it.
 
-What the sources do not settle marks both facts `disputed`, and about the owner and important people
+What the sources do not settle marks both facts `disputed`, and about the owner and close people
 it is a question. The secretary reads one at a time with `garden_review` and `list` `questions` and
 hands the owner's answer over with `garden_answer`.
 

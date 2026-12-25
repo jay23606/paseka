@@ -11,7 +11,7 @@ use crate::decisions::OWNER as BY_OWNER;
 use crate::edge::{Edge, EdgeConfig, proposal_name, stated_at};
 use crate::judge;
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
-use crate::people::{ENVELOPE, IMPORTANT, MAX_PAGE_BYTES};
+use crate::people::{CLOSE, ENVELOPE, IMPORTANT, MAX_PAGE_BYTES};
 use crate::person::{self, NEWEST, takes};
 use crate::store::{self, SplitInto, SplitOrder, Store, StoreError};
 use crate::summary::usable;
@@ -74,19 +74,20 @@ pub(crate) fn take(
     })
 }
 
-/// The live people with a readable fact no check has read who are the owner, important or have at
-/// least `min_facts` readable ones, in the order they are offered, each with whether they are
+/// The live people with a readable fact no check has read who are the owner, close to them ([`CLOSE`])
+/// or have at least `min_facts` readable ones, in the order they are offered, each with whether they are
 /// important.
 fn due(store: &Store, min_facts: u64, now: UnixTime) -> Result<Vec<(EntityId, bool)>, StoreError> {
     let sql = format!(
-        "SELECT e.id, e.id IN ({IMPORTANT}) AS important, count(*) AS readable,
+        "SELECT e.id, e.id IN ({IMPORTANT}) AS important, e.id IN ({CLOSE}) AS close,
+                count(*) AS readable,
                 sum(NOT {CHECKED}) AS fresh
          FROM entities e JOIN facts f ON f.entity = e.id AND {}
          WHERE e.kind = 'person' AND e.merged_into IS NULL
            AND (e.id <> ?4 OR {})
          GROUP BY e.id
-         HAVING fresh > 0 AND (e.id = ?4 OR important OR readable >= ?5)
-         ORDER BY e.id = ?4 DESC, important DESC, fresh DESC, e.id",
+         HAVING fresh > 0 AND (e.id = ?4 OR close OR readable >= ?5)
+         ORDER BY e.id = ?4 DESC, important DESC, close DESC, fresh DESC, e.id",
         usable(),
         person::SHOWN
     );
@@ -390,7 +391,7 @@ fn questions(c: &Connection, more: &str) -> Result<Vec<Question>, StoreError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The question to ask the owner next: the oldest about the owner, else about an important person.
+/// The question to ask the owner next: the oldest about the owner, else about a close one ([`CLOSE`]).
 ///
 /// # Errors
 ///
@@ -398,7 +399,7 @@ fn questions(c: &Connection, more: &str) -> Result<Vec<Question>, StoreError> {
 pub(crate) fn question(store: &Store) -> Result<c7::CardQuestionResponse, ApiError> {
     let open = questions(
         store.conn(),
-        &format!("(about = ?1 OR about IN ({IMPORTANT})) ORDER BY about = ?1 DESC, q.id"),
+        &format!("(about = ?1 OR about IN ({CLOSE})) ORDER BY about = ?1 DESC, q.id"),
     )?;
     let count = open.len() as u64;
     let Some(q) = open.into_iter().next() else {

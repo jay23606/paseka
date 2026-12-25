@@ -205,14 +205,14 @@ pub struct CardQuestion {
 #[serde(deny_unknown_fields)]
 pub struct CardQuestionRequest {}
 
-/// The oldest open question about the owner, else about an important person; absent when there is none.
+/// The oldest open question about the owner, else about a close person (see `CardTakeRequest`); absent when there is none.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardQuestionResponse {
     /// See [`CardQuestion`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<CardQuestion>,
-    /// Open questions about the owner and important people.
+    /// Open questions about the owner and close people.
     pub open: u64,
 }
 
@@ -245,11 +245,11 @@ impl CardRelation {
     }
 }
 
-/// Night stage: the next person whose card holds facts not checked yet, with those facts and the core of the card (ADR-0202). Order: the owner, then important people, then more facts not checked, then `entity` by code point. Reads only.
+/// Night stage: the next person whose card holds facts not checked yet, with those facts and the core of the card (ADR-0202). Order: the owner, then the people marked important, then the other close ones, each by more facts not checked and `entity` by code point, then the rest alike. Close to the owner are the people marked important and, of those with at least 50 current facts, the 20 with the most. Reads only.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardTakeRequest {
-    /// How many usable facts a person who is neither the owner nor important needs to be offered.
+    /// How many usable facts a person who is neither the owner nor close needs to be offered.
     pub min_facts: u64,
     /// At most this many facts not checked yet; default 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]

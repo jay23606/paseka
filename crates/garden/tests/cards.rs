@@ -365,3 +365,41 @@ fn a_request_that_breaks_a_rule_changes_nothing() {
     assert!(matches!(unknown, Err(ApiError::Unknown(_))));
     assert_eq!(all_rows(g.store()), before);
 }
+
+/// Nobody has to be marked: a person with many facts is close to the owner, so the check reads them
+/// before the others and what it leaves open about them is asked.
+#[test]
+fn a_person_with_many_facts_is_close_without_a_mark() {
+    let mut store = people_store(&[("p-mia", "Mia"), ("p-kim", "Kim")]);
+    store.keep_owner("Ada Example", &[]).unwrap();
+    let mut facts = Vec::new();
+    for n in 0..50 {
+        let id = format!("f-mia-{n}");
+        facts.push(said(
+            &id,
+            "p-mia",
+            &format!("Mia read book number {n}."),
+            T0,
+        ));
+    }
+    for n in 0..49 {
+        let id = format!("f-kim-{n}");
+        facts.push(said(&id, "p-kim", &format!("Kim saw film number {n}."), T0));
+    }
+    store.insert_facts(&facts).unwrap();
+    let mut g = lexical(store);
+    let first = take(&g, 10, &[]).unwrap();
+    assert_eq!((first.entity.as_str(), first.important), ("p-mia", false));
+
+    for (who, a, b) in [
+        ("p-kim", "f-kim-0", "f-kim-1"),
+        ("p-mia", "f-mia-0", "f-mia-1"),
+    ] {
+        let finding = found(a, Some(b), c7::CardRelation::Contradiction);
+        g.garden_card_done(&request(who, &[a, b], vec![finding]), NOW)
+            .unwrap();
+    }
+    let asked = g.garden_card_question().unwrap();
+    assert_eq!(asked.open, 1);
+    assert_eq!(asked.question.unwrap().entity, "p-mia");
+}
