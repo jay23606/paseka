@@ -2125,6 +2125,48 @@ fn patch_v4a_reports_every_invalid_operation_and_changes_no_file() {
 }
 
 #[test]
+fn patch_v4a_never_moves_over_an_existing_file() {
+    let dir = Scratch::new();
+    tree(
+        &dir,
+        &[("a.txt", "new\n"), ("n.txt", "new\n"), ("d/n.txt", "old\n")],
+    );
+    let binary = b"%PDF-1.7\n\0\x01";
+    fs::write(dir.path("report.pdf"), binary).unwrap();
+    std::os::unix::fs::symlink("nowhere", dir.path("dangling")).unwrap();
+    for (src, dst, at) in [
+        ("a.txt", "report.pdf", "report.pdf"),
+        ("n.txt", "d", "d/n.txt"),
+        ("a.txt", "dangling", "dangling"),
+    ] {
+        let out = v4a(&dir, &format!("*** Move File: {src} -> {dst}\n"));
+        let error = format!(
+            "{}: destination already exists \u{2014} move would overwrite",
+            shown(&dir, at)
+        );
+        assert_eq!(
+            out,
+            patch_failure(&invalid(&[error]), None),
+            "{src} -> {dst}"
+        );
+        assert_eq!(fs::read_to_string(dir.path(src)).unwrap(), "new\n");
+    }
+    assert_eq!(fs::read(dir.path("report.pdf")).unwrap(), binary);
+    assert_eq!(fs::read_to_string(dir.path("d/n.txt")).unwrap(), "old\n");
+    // A file an earlier operation of the patch adds, which the validation does not see.
+    let out = v4a(
+        &dir,
+        "*** Add File: fresh.txt\n+fresh\n*** Move File: a.txt -> fresh.txt\n",
+    );
+    assert!(
+        out.is_error && out.content.contains("File exists"),
+        "{out:?}"
+    );
+    assert_eq!(fs::read_to_string(dir.path("fresh.txt")).unwrap(), "fresh");
+    assert_eq!(fs::read_to_string(dir.path("a.txt")).unwrap(), "new\n");
+}
+
+#[test]
 fn patch_v4a_deletes_and_moves_a_link_not_its_target() {
     let dir = Scratch::new();
     tree(&dir, &[("AGENTS.md", "rules\n")]);
