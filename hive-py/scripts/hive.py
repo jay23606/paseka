@@ -74,7 +74,9 @@
 import argparse
 import datetime as dt
 import json
+import os
 import re
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -239,6 +241,18 @@ def print_health(h, tz):
     for x in h['series']:
         print(f"  {x['id']} next {ts(x['schedule']['next_start'], tz)} runs {x['schedule']['created']}  {x['title'][:80]}")
     print(f"outbox unpublished: {h['outbox']['unpublished']}")
+
+
+def refusal(e, path):
+    """One line for an error of reading the config or opening the store, which names the file or the key; `path` is the
+    file when the error does not."""
+    if isinstance(e, KeyError):
+        return f'config: missing key {e.args[0]}'
+    if isinstance(e, OSError):
+        return f'{e.filename or path}: {e.strerror or e}'
+    if isinstance(e, sqlite3.Error):
+        return f'{path}: {e}'
+    return ' '.join(str(e).split())
 
 
 def main(argv=None):
@@ -469,7 +483,11 @@ def main(argv=None):
     if a.cmd == 'board' and a.limit < 1:
         ap.error('argument --limit: must be a positive number of cards')
 
-    cfg = store.load_config(a.config)
+    try:
+        cfg = store.load_config(a.config)
+    except (ValueError, OSError, KeyError) as e:
+        print(f"hive: {refusal(e, a.config or os.environ.get('HIVE_CONFIG'))}", file=sys.stderr)
+        return 1
     tz = cfg['owner_tz']
     cancellers = (cfg['owner_actor'], 'secretary', 'steward')
     if a.cmd == 'cancel' and a.by not in cancellers:
@@ -481,8 +499,8 @@ def main(argv=None):
     # A CLI write waits busy_timeout (30 s) per attempt; ride out a stuck writer before failing.
     try:
         conn = store.connect(cfg['db'], begin_retries=0 if a.cmd in ('daemon', 'tick') else 2)
-    except store.OldStore as e:
-        print(f'hive: {e}', file=sys.stderr)
+    except (store.OldStore, OSError, sqlite3.Error) as e:
+        print(f"hive: {refusal(e, cfg['db'])}", file=sys.stderr)
         return 1
 
     if a.cmd == 'migrate':
