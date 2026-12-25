@@ -161,7 +161,7 @@ fn sub_tabs_draw_their_own_blocks_and_cards_show_what_is_missing_at_a_glance() {
 /// day never missed, and always the rolling seven days, and a refusal of a plugin, of the days, of the questions or of
 /// the goals leaves its other blocks; a past day lists its layers with links into the plugins on that day, and only the
 /// people of its summary that have an id lead to their card; Agents is the board; the sections are Today, Goals, People,
-/// Agents, Plugins and Settings, and a stored theme of an older client changes nothing.
+/// Me, Agents, Plugins and Settings, and a stored theme of an older client changes nothing.
 #[test]
 fn the_calendar_week_follows_the_setting_and_reads_only_the_plugins_days() {
     node("calendar_node.mjs");
@@ -182,7 +182,8 @@ fn the_goals_page_shows_each_goal_and_only_what_the_server_says_of_a_change() {
 /// card, also at the id of someone merged away: summary, confirmed values, live goals, and folded with their counts all
 /// facts, other versions, contradictions and, only there, what is not confirmed for long; each failure, whole or of one
 /// part, a cut list and an empty card each in their own words; markup is text and only an `https` source a link. The
-/// owner's one tile and Me open one page: the card with its values by topic and without goals, or that there is no owner.
+/// owner's one tile and the section Me open one page: the card with its values by topic and without goals, or that there
+/// is no owner; only there is Me the marked section, on the list and the other cards it is People.
 #[test]
 fn people_are_found_and_marked_and_a_card_shows_what_the_garden_holds() {
     node("people_node.mjs");

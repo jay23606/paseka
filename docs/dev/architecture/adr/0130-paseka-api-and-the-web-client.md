@@ -178,8 +178,9 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   strong `ETag`,
   `Cache-Control: no-cache` and a `Content-Security-Policy` of `default-src 'self'` (no inline
   script, no inline style attribute set by markup, no frame ancestors).
-- The sections are on top: Today (`#/`) with the count of what waits, Goals, People,
-  Agents, Plugins and Settings.
+- The sections are on top: Today (`#/`) with the count of what waits, Goals, People, Me
+  (`#/people/owner`), Agents, Plugins and Settings. Me is the marked section at its own address only, People on the
+  list and at every other person's.
   The calendar is linked from Today, the page of each plugin that is on, developer ones included,
   from Plugins.
 - Plugins (`#/functions`) is a tile per plugin, developer ones in a block apart: its title, switch, summary,
@@ -214,7 +215,7 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   count as unconfirmed, as for the summaries (ADR-0199 section 7): the list of current facts leaves them out with their
   number, and says that it may hold more of them when `attributes` or the `others` of such an attribute are cut.
   Every `_cut` flag is said. The page changes no fact.
-- Me is the card of the entity `owner` (`#/people/owner`), linked on top of People and opened by the owner's tile, which
+- Me is the card of the entity `owner` (`#/people/owner`), a section of its own, opened also by the owner's tile, which
   keeps the garden's place and says that it is the owner. An `owner` card is the person's card but for two things: its
   confirmed attributes stand under their `topic` in the order `main`, `documents`, `health`, `money`, `tastes`, `other`,
   a topic without any left out and an unknown one under `other`; and it has no goals, which are never linked to the

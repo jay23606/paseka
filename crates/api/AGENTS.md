@@ -39,7 +39,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   a button that makes it the page's day. The look is one, dark: `base.css` alone, its
   colours only the tokens of its `:root`, each text colour at least 4.5:1 on the surfaces it is used on; a long
   word wraps by the one rule of `.main`, so no page scrolls sideways. The
-  sections are on top: Today, Goals, People, Agents, Plugins (`#/functions`), Settings; the calendar is linked from Today, a
+  sections are on top: Today, Goals, People, Me (`#/people/owner`), Agents, Plugins (`#/functions`), Settings; the calendar is linked from Today, a
   plugin's page from its tile on Plugins, which has the plugin's first layer of today from `/api/days` and
   names no plugin. Each page of Settings is `settingsPage` with its body. Strings are in `i18n.js`, Russian and English.
   The warning of the prompt editor is the owner's text, verbatim. Nothing names a tariff, a
@@ -72,7 +72,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   The pages People (`#/people`) and a person's card (`#/people/<id>`) are `people.js`, which gets from `app.js` what the
   pages share; their behaviour is in ADR-0130 section 5. They show the mark only as the garden last said it, an
   `unconfirmed` attribute's value and `others` only in its own fold, a refusal never as an empty list or card, every
-  text as text and only an `https` source as a link. The card with `owner` is also Me: its values by `topic`, no goals.
+  text as text and only an `https` source as a link. The card with `owner` is the section Me: its values by `topic`, no goals.
 - **Who an id or a name is** comes only from the garden, never from a guess here: `who::Garden` asks C7 `people_now` and
   `people_named` for a whole answer at once, all its calls within `who::WAIT`. Goals and day summaries stay whole
   without it and say so in `people_refusal`; `GET /api/people/<id>/goals` answers its refusal.

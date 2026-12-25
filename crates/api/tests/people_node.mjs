@@ -321,10 +321,20 @@ const tests = {
     assert.equal(old.main.querySelector('section.person-values').querySelector('p.empty').textContent, 'Nothing is confirmed now.');
   },
 
-  async 'Me opens from People and has the owner\'s values by topic, the folds of any card and no goals'() {
+  async 'the sections mark Me on the owner\'s page, and People on the list and on another person\'s card'() {
     const c = await open('#/people', [ME(), FULL()]);
-    const link = c.main.querySelector('a.people-me');
-    assert.equal(link.textContent, 'Me');
+    const marked = function () { return texts(withAttr(c.nav, 'aria-current', 'page')); };
+    assert.deepEqual(marked(), ['People']);
+    for (const [hash, section] of [['#/people/owner', 'Me'], ['#/people/bob', 'People'], ['#/people?q=olga', 'People']]) {
+      await c.go(hash);
+      assert.deepEqual(marked(), [section], hash);
+    }
+  },
+
+  async 'Me opens from the sections and has the owner\'s values by topic, the folds of any card and no goals'() {
+    const c = await open('#/people', [ME(), FULL()]);
+    const link = c.nav.querySelectorAll('a.tab').find(function (a) { return a.textContent === 'Me'; });
+    assert.equal(link.getAttribute('href'), '#/people/owner');
     await c.go(link.getAttribute('href'));
     assert.deepEqual([c.main.querySelector('h1').textContent, texts(c.main.querySelectorAll('p.person-you'))], ['Olga Owner', ['This is you']]);
     const topics = c.main.querySelector('section.person-values').querySelectorAll('section');
@@ -342,7 +352,7 @@ const tests = {
     const c = await open('#/people', [BARE(), ME(), FULL()]);
     assert.deepEqual(c.names(), ['Bob Sample', 'Ann Bare', 'Olga Owner']);
     assert.deepEqual(['bob', 'ann/b c%', 'owner'].map(function (id) { return texts(c.tile(id).querySelectorAll('p.person-you')); }), [[], [], ['This is you']]);
-    assert.equal(c.tile('owner').querySelector('a').getAttribute('href'), c.main.querySelector('a.people-me').getAttribute('href'));
+    assert.equal(c.tile('owner').querySelector('a').getAttribute('href'), '#/people/owner');
   },
 
   async 'a garden without the owner says so on Me, and one that fails says why'() {

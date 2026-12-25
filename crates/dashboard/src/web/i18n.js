@@ -120,6 +120,7 @@ window.PasekaI18n = (function () {
       aim_now_closed: 'Цель «{g}» закрыта: {s}.',
 
       nav_people: 'Люди',
+      nav_me: 'Обо мне',
       people_search: 'Имя или другое имя',
       people_total: { one: '{n} человек', few: '{n} человека', many: '{n} человек' },
       people_shown: 'Показано {k} из {n}',
@@ -129,7 +130,6 @@ window.PasekaI18n = (function () {
       people_failed: 'Люди не загрузились: {m}',
       people_off: 'Память на этом сервере не включена, поэтому людей не показать.',
       people_odd: 'сервер ответил не тем, что ждала страница',
-      people_me: 'Обо мне',
       person_title: 'Человек',
       person_back: '← Все люди',
       person_star: 'Важный человек: {n}',
@@ -816,6 +816,7 @@ window.PasekaI18n = (function () {
       aim_now_closed: 'The goal “{g}” is closed: {s}.',
 
       nav_people: 'People',
+      nav_me: 'Me',
       people_search: 'Name or another name',
       people_total: { one: '{n} person', other: '{n} people' },
       people_shown: 'Shown {k} of {n}',
@@ -825,7 +826,6 @@ window.PasekaI18n = (function () {
       people_failed: 'The people did not load: {m}',
       people_off: 'The garden is not set up on this server, so there are no people to show.',
       people_odd: 'the server\'s answer is not what the page asked for',
-      people_me: 'Me',
       person_title: 'Person',
       person_back: '← All people',
       person_star: 'Important person: {n}',

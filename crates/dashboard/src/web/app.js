@@ -295,13 +295,16 @@
     if (!state.session) { nav.hidden = true; return; }
     nav.hidden = false;
     nav.setAttribute('aria-label', t('nav_label'));
-    const at = route()[0] || '';
+    const parts = route();
+    const at = parts[0] || '';
+    const me = at === 'people' && parts[1] === P.OWNER;
     const count = state.waitingCount ? h('span.tab-count', { text: String(state.waitingCount), 'aria-label': t('home_waiting_count', { n: state.waitingCount }) }) : null;
     // The calendar opens from Today and a plugin's page from Plugins, so each marks that section.
     V.append(nav, [
       navLink('#/', [t('nav_home'), count], ['', 'calendar', 'day'].indexOf(at) >= 0),
       navLink('#/goals', t('nav_goals'), at === 'goals'),
-      navLink('#/people', t('nav_people'), at === 'people'),
+      navLink('#/people', t('nav_people'), at === 'people' && !me),
+      navLink(P.personHref(P.OWNER), t('nav_me'), me),
       navLink('#/agents', t('nav_agents'), at === 'agents' || at === 'board'),
       navLink('#/functions', t('nav_plugins'), at === 'functions' || at === 'tab'),
       navLink('#/settings', t('nav_settings'), at === 'settings'),
