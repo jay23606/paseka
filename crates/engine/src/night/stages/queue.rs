@@ -970,9 +970,6 @@ impl Night<'_> {
                 request.source_kind = Some(SourceKind::Agent);
                 self.totals.retold += 1;
             }
-            if candidate.ended && people::end_past(&mut request, message.at) {
-                self.totals.ended += 1;
-            }
             self.totals
                 .age_owner(candidate, &mut request, message.at, now);
             let requests = if candidate.about == About::Person {

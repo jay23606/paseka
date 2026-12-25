@@ -349,8 +349,9 @@ impl Totals {
         }
     }
 
-    /// Ages `request`, the proposal of `candidate` stated at `stated`, when it is a changing state
-    /// of the owner ([`people::age_owner`]), and counts one given an end.
+    /// Ends `request`, the proposal of `candidate` stated at `stated`, when it is told as over
+    /// ([`people::end_past`]) and ages it when it is a changing state of the owner
+    /// ([`people::age_owner`]); counts one given an end by each.
     fn age_owner(
         &mut self,
         candidate: &Candidate,
@@ -358,6 +359,7 @@ impl Totals {
         stated: Option<f64>,
         now: f64,
     ) {
+        self.ended += u64::from(candidate.ended && people::end_past(request, stated));
         self.owner_aged += u64::from(people::age_owner(candidate, request, stated, now));
     }
 
