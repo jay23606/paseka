@@ -15,9 +15,9 @@ use super::read::{DEDUP_STATUS_MESSAGE, check_regular};
 use super::repr::repr;
 use super::tracker::Shared;
 use super::{
-    Args, Context, Output, PATCH, Tool, WRITE_FILE, difflib, fuzzy, is_py_space, json_array,
-    json_object, json_str, object_schema, py_splitlines, py_strip, realpath, resolve, type_name,
-    v4a,
+    Args, Context, Interrupt, Output, PATCH, Tool, WRITE_FILE, difflib, fuzzy, is_py_space,
+    json_array, json_object, json_str, object_schema, py_splitlines, py_strip, realpath, resolve,
+    type_name, v4a,
 };
 
 /// `write_file`; a write makes the next `read_file` of the path return its content again.
@@ -184,7 +184,7 @@ impl Tool for Patch {
                 old,
                 new,
                 replace_all,
-            }) => self.replace(path, old, new, replace_all, ctx.cwd),
+            }) => self.replace(path, (old, new, replace_all), ctx),
             Ok(Request::V4a { path, body }) => self.v4a(path, body, ctx.cwd),
             Err(e) => Output::error(e),
         }
@@ -192,10 +192,10 @@ impl Tool for Patch {
 }
 
 impl Patch {
-    fn replace(&self, path: &str, old: &str, new: &str, replace_all: bool, cwd: &Path) -> Output {
-        let resolved = realpath(&resolve(cwd, path));
+    fn replace(&self, path: &str, edit: (&str, &str, bool), ctx: Context<'_>) -> Output {
+        let resolved = realpath(&resolve(ctx.cwd, path));
         let shown = resolved.display().to_string();
-        match patch_replace(&resolved, &shown, old, new, replace_all) {
+        match patch_replace(&resolved, &shown, edit, ctx.interrupt) {
             Ok(patched) => {
                 self.tracker.lock().written(&resolved);
                 self.failures().retain(|(p, _)| *p != resolved);
@@ -362,14 +362,14 @@ struct Patched {
     note: Option<String>,
 }
 
-/// Replaces `old` by `new` in the file at `resolved`, shown to the model as `shown`, keeping
-/// its byte order mark and line endings, and checks what landed.
+/// Makes the edit, `old` replaced by `new` once or everywhere, in the file at `resolved`, shown to
+/// the model as `shown`, keeping its byte order mark and line endings, and checks what landed;
+/// writes nothing once `interrupt` fired.
 fn patch_replace(
     resolved: &Path,
     shown: &str,
-    old: &str,
-    new: &str,
-    replace_all: bool,
+    (old, new, replace_all): (&str, &str, bool),
+    interrupt: &Interrupt,
 ) -> Result<Patched, String> {
     check_regular(resolved, shown)?;
     let raw = fs::read(resolved)
@@ -396,6 +396,9 @@ fn patch_replace(
     };
     if let Some(ending) = line_ending(content) {
         new_content = normalize_line_endings(&new_content, ending);
+    }
+    if interrupt.is_interrupted() {
+        return Err(format!("interrupted; {shown} was not changed"));
     }
     write(resolved, &new_content, Some(&raw))
         .map_err(|e| format!("Failed to write changes: {e}"))?;
@@ -572,4 +575,30 @@ fn is_read_display_text(content: &str) -> bool {
         && numbered
             .windows(2)
             .all(|w| w[0].checked_add(1) == Some(w[1]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_interrupted_replacement_leaves_the_file_unchanged() {
+        let path = std::env::temp_dir().join(format!("paseka-patch-{}.txt", std::process::id()));
+        fs::write(&path, "a;b\n").unwrap();
+        let edit = (";", ",", true);
+        let interrupt = Interrupt::new();
+        interrupt.interrupt();
+        let stopped = patch_replace(&path, "f.txt", edit, &interrupt);
+        let kept = fs::read_to_string(&path).unwrap();
+        let made = patch_replace(&path, "f.txt", edit, &Interrupt::new());
+        let after = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            stopped.err().as_deref(),
+            Some("interrupted; f.txt was not changed")
+        );
+        assert_eq!(kept, "a;b\n");
+        assert!(made.is_ok());
+        assert_eq!(after, "a,b\n");
+    }
 }

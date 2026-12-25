@@ -1905,6 +1905,25 @@ fn within(limit: Duration, call: impl FnOnce() -> Output + Send + 'static) -> Op
 }
 
 #[test]
+fn patch_replaces_many_matches_in_linear_time() {
+    let dir = Scratch::new();
+    let rows: Vec<String> = (0..100_000).map(|n| format!("{n};x\n")).collect();
+    let text = rows.concat();
+    fs::write(dir.path("big.csv"), &text).unwrap();
+    let root = dir.0.clone();
+    let out = within(Duration::from_secs(60), move || {
+        let value = json!({"path": "big.csv", "old_string": ";", "new_string": ",",
+                           "replace_all": true});
+        run(&root, "patch", value)
+    });
+    assert!(!out.expect("the call ends in time").is_error);
+    assert_eq!(
+        fs::read_to_string(dir.path("big.csv")).unwrap(),
+        text.replace(';', ",")
+    );
+}
+
+#[test]
 fn file_tools_refuse_a_named_pipe_instead_of_waiting_on_it() {
     let dir = Scratch::new();
     let status = std::process::Command::new("mkfifo")

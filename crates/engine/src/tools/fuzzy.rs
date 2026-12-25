@@ -357,8 +357,9 @@ fn preserve_unicode_in_replacement(
     out
 }
 
-/// `content` with each span replaced from the last to the first, as Python slices strings by
-/// character; `reindent_from` re-indents `new` to each matched region.
+/// `content` with each span replaced: spans that do not overlap in one forward pass, overlapping
+/// ones from the last to the first, as Python slices strings by character. `reindent_from`
+/// re-indents `new` to each matched region.
 fn apply_replacements(
     content: &str,
     matches: &[Span],
@@ -367,12 +368,27 @@ fn apply_replacements(
 ) -> String {
     let mut sorted = matches.to_vec();
     crate::sort::sort_by(&mut sorted, |a, b| b.0.cmp(&a.0));
+    let adjusted = |start: usize, end: usize| match reindent_from {
+        Some(old) => reindent_replacement(&content[start..end], old, new),
+        None => new.to_owned(),
+    };
+    if sorted
+        .windows(2)
+        .all(|w| w[1].1 <= w[0].0 && w[1].0 < w[0].0)
+    {
+        let mut result = String::with_capacity(content.len());
+        let mut done = 0;
+        for &(start, end) in sorted.iter().rev() {
+            result.push_str(&content[done..start]);
+            result.push_str(&adjusted(start, end));
+            done = end;
+        }
+        result.push_str(&content[done..]);
+        return result;
+    }
     let mut result = content.to_owned();
     for (start, end) in sorted {
-        let adjusted = match reindent_from {
-            Some(old) => reindent_replacement(&content[start..end], old, new),
-            None => new.to_owned(),
-        };
+        let adjusted = adjusted(start, end);
         // Overlapping spans index the already edited text by character, as the reference does.
         let head = char_byte(&result, content[..start].chars().count());
         let tail = char_byte(&result, content[..end].chars().count());
