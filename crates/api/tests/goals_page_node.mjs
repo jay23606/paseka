@@ -3,7 +3,7 @@
 // usage: node goals_page_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { goal, held, lost, openClient, refusal, runTests, shell, withAttr } from './dom.mjs';
+import { goal, held, lost, openClient, refusal, runTests, shell, texts, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const entry = function (id, text, source, link) { return Object.assign({ id, aim: 1, at: 1894000000 + id, text, source }, link ? { link } : {}); };
@@ -113,6 +113,34 @@ const tests = {
       [null, null, null, null, 'https://example.invalid/two', null]);
     assert.equal(entries[3].textContent, 'fact threesite:page:javascript:alert(1)');
     assert.equal(c.card(1).querySelector('ul.aim-sources').querySelector('a').getAttribute('href'), 'https://example.invalid/case');
+  },
+
+  async 'a goal links its people, and says when they are not known now but not when it has none'() {
+    const c = await open([
+      goal(1, 'open', 'With people', { people: ['old-ann', 'b/c'], people_now: [{ entity: 'ann', name: 'Ann Bare' }, { entity: 'b/c', name: '<b>Bob</b>' }] }),
+      goal(2, 'open', 'With nobody', { people: [], people_now: [] }),
+      goal(3, 'open', 'Never looked for'),
+      goal(4, 'open', 'With the garden away', { people: ['ann'] }),
+      goal(5, 'open', 'With only the owner', { people: ['owner'], people_now: [] }),
+    ]);
+    const people = function (id) { return texts(c.card(id).querySelectorAll('p.aim-people')); };
+    assert.deepEqual([1, 2, 3, 4, 5].map(people), [['People: Ann Bare, <b>Bob</b>'], [], [], ['The people of this goal are not known now.'], []]);
+    const links = function () { return c.card(1).querySelectorAll('a').map(function (a) { return a.getAttribute('href'); }); };
+    assert.deepEqual(links(), ['#/people/ann', '#/people/b%2Fc']);
+    await c.openGoal(1);
+    assert.deepEqual(links(), ['#/people/ann', '#/people/b%2Fc'], 'also once it is open');
+  },
+
+  async 'a journal entry shows the server\'s time, and none when it has none'() {
+    const c = await open([goal(1, 'open', 'With a journal', { journal: [
+      entry(1, 'without a time', 'chat:turn:synthetic-1'),
+      Object.assign(entry(2, 'last year', 'chat:turn:synthetic-2'), { at_local: '2029-12-31 23:59' }),
+      Object.assign(entry(3, 'today', 'site:page:synthetic', 'https://example.invalid/three'), { at_local: TODAY + ' 00:05' }),
+    ] })]);
+    await c.openGoal(1);
+    assert.deepEqual(texts(c.card(1).querySelectorAll('li.aim-entry')), [
+      'todayTue, Jan 15, 00:05 · https://example.invalid/three', 'last yearMon, Dec 31 2029, 23:59 · chat:turn:synthetic-2', 'without a timechat:turn:synthetic-1',
+    ]);
   },
 
   async 'markup in a goal is text'() {

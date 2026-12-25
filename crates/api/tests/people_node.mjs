@@ -43,6 +43,20 @@ const FULL = function () {
     goals: [goal(7, 'open', 'The clock is repaired', { due: TODAY, next_step: { text: 'send the clock', owner: 'owner' } }), goal(8, 'done', 'A reached goal')],
   });
 };
+const ABOUT_ME = [
+  value('favourite_tea', fact('o1', 'Olga likes a synthetic tea.'), { topic: 'tastes' }),
+  value('passport', fact('o2', 'Olga has a synthetic passport.'), { topic: 'documents' }),
+  value('star_sign', fact('o3', 'Olga is a synthetic sign.'), { topic: 'a topic of a later server' }),
+  value('city', fact('o4', 'Olga lives in Sampleton.'), { others: ['o5'] }),
+  value('car', fact('o6', 'Olga has a synthetic car.'), { topic: 'other' }),
+  value('height', fact('o7', 'Olga is of a synthetic height.'), { topic: 'health', unconfirmed: true }),
+];
+const ME = function () {
+  return person('owner', 'Olga Owner', {
+    owner: true, merged: ['olga-old'], attributes: ABOUT_ME, contradictions: FULL().contradictions,
+    current: ABOUT_ME.map(function (item) { return item.fact; }).concat([fact('o5', 'Olga lives in Exampleville.')]),
+  });
+};
 const BARE = function () { return person('ann/b c%', 'Ann Bare'); };
 
 // A page at `hash` over `people`. `on(method, target, apply)` may answer first; `apply()` makes the garden's own answer.
@@ -62,7 +76,7 @@ async function open(hash, people, on) {
       const q = (query.get('q') || '').toLowerCase();
       const named = people.filter(function (p) { return [p.name].concat(p.aliases).some(function (n) { return n.toLowerCase().includes(q); }); });
       const { some, total, more } = cut(named.filter(function (p) { return p.important; }).concat(named.filter(function (p) { return !p.important; })), query);
-      return { body: { people: some.map(function (p) { return { entity: p.entity, name: p.name, aliases: p.aliases, facts: 0, important: p.important, owner: false, summary: p.summary }; }), total, more } };
+      return { body: { people: some.map(function (p) { return { entity: p.entity, name: p.name, aliases: p.aliases, facts: 0, important: p.important, owner: p.owner, summary: p.summary }; }), total, more } };
     }
     const found = people.find(function (p) { return p.entity === id || (p.merged || []).includes(id); });
     if (!found) return refusal(404, 'not_found', 'no such person');
@@ -305,6 +319,39 @@ const tests = {
     bob.attributes = bob.attributes.slice(2);
     const old = await open('#/people/bob', [bob]);
     assert.equal(old.main.querySelector('section.person-values').querySelector('p.empty').textContent, 'Nothing is confirmed now.');
+  },
+
+  async 'Me opens from People and has the owner\'s values by topic, the folds of any card and no goals'() {
+    const c = await open('#/people', [ME(), FULL()]);
+    const link = c.main.querySelector('a.people-me');
+    assert.equal(link.textContent, 'Me');
+    await c.go(link.getAttribute('href'));
+    assert.deepEqual([c.main.querySelector('h1').textContent, texts(c.main.querySelectorAll('p.person-you'))], ['Olga Owner', ['This is you']]);
+    const topics = c.main.querySelector('section.person-values').querySelectorAll('section');
+    assert.deepEqual(topics.map(function (s) { return [s.querySelector('h3').textContent].concat(texts(s.querySelectorAll('h4'))); }),
+      [['Main', 'City'], ['Documents', 'Passport'], ['Tastes', 'Favourite tea'], ['Other', 'Star sign', 'Car']]);
+    assert.deepEqual([c.main.querySelector('section.person-goals'), c.targets('/api/people/owner/goals')], [null, []]);
+    assert.deepEqual(c.main.querySelectorAll('details.blk-fold').map(function (d) { return texts(d.querySelector('summary').children); }),
+      [['All facts', '6'], ['Other versions of a value', '1'], ['Open contradictions', '1'], ['Not confirmed for long', '1']]);
+    assert.ok((await c.unfold('unconfirmed')).textContent.includes('Olga is of a synthetic height.'));
+    await c.go('#/people/olga-old');
+    assert.deepEqual([c.main.querySelectorAll('section.person-goals'), c.main.querySelectorAll('h4').length], [[], 5], 'an id merged into the owner');
+  },
+
+  async 'the owner has one tile in the server\'s place, which says so and opens the page of Me'() {
+    const c = await open('#/people', [BARE(), ME(), FULL()]);
+    assert.deepEqual(c.names(), ['Bob Sample', 'Ann Bare', 'Olga Owner']);
+    assert.deepEqual(['bob', 'ann/b c%', 'owner'].map(function (id) { return texts(c.tile(id).querySelectorAll('p.person-you')); }), [[], [], ['This is you']]);
+    assert.equal(c.tile('owner').querySelector('a').getAttribute('href'), c.main.querySelector('a.people-me').getAttribute('href'));
+  },
+
+  async 'a garden without the owner says so on Me, and one that fails says why'() {
+    let down = false;
+    const c = await open('#/people/owner', [FULL()], function (method, target) { return down && target === '/api/people/owner' ? refusal(503, 'busy', 'a synthetic pause') : null; });
+    assert.deepEqual([c.main.querySelector('h1').textContent, c.main.querySelector('div.read-failed').textContent], ['Me', 'The garden has no entry about you yet.']);
+    down = true;
+    await c.go('#/people/owner');
+    assert.equal(c.main.querySelector('div.read-failed').querySelector('p').textContent, 'The card did not load: a synthetic pause');
   },
 
   async 'the id of someone merged away opens the card of who they are now'() {

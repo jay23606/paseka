@@ -16,8 +16,15 @@ window.PasekaPeople = function (app) {
   const SHOWN = 12;
   // The refusals another try would get again.
   const FINAL = ['not_configured', 'not_found', 'invalid', 'invalid_request', 'unknown_method', 'forbidden'];
+  // The id of the owner's own entity.
+  const OWNER = 'owner';
+  // The topics of the owner's values in the order of their page; the last holds a topic not listed here.
+  const TOPICS = ['main', 'documents', 'health', 'money', 'tastes', 'other'];
 
   function personHref(id) { return '#/people/' + encodeURIComponent(id); }
+
+  // The name of `person`, leading to their card.
+  function personLink(person) { return h('a', { href: personHref(person.entity), text: person.name }); }
 
   function personPath(id) { return '/api/people/' + encodeURIComponent(id); }
 
@@ -38,10 +45,10 @@ window.PasekaPeople = function (app) {
     return answer;
   }
 
-  // What to show for a failed read said by the string `key`.
-  function failure(key) {
+  // What to show for a failed read said by the string `key`, and by `unknown` when the garden has no such person.
+  function failure(key, unknown) {
     return function (err, retry) {
-      const words = err.code === 'not_configured' ? t('people_off') : err.code === 'not_found' ? t('person_unknown') : t(key, { m: err.message });
+      const words = err.code === 'not_configured' ? t('people_off') : err.code === 'not_found' ? t(unknown || 'person_unknown') : t(key, { m: err.message });
       return app.readFailed(words, again(err, retry));
     };
   }
@@ -55,6 +62,8 @@ window.PasekaPeople = function (app) {
 
   // A count of what is listed, `+` when the server cut the list.
   function countText(n, cut) { return n + (cut ? '+' : ''); }
+
+  function ownerNote(person) { return person.owner ? h('p.small.person-you', { text: t('person_you') }) : null; }
 
   function summaryText(summary) { return summary.statements.map(function (x) { return x.text; }).join(' '); }
 
@@ -130,6 +139,7 @@ window.PasekaPeople = function (app) {
   function tile(person, mark) {
     return h('li.fn.person', { 'data-person': person.entity },
       h('div.fn-head', null, h('h2.fn-name', null, h('a.fn-open', { href: personHref(person.entity), text: person.name })), mark.button),
+      ownerNote(person),
       person.summary ? h('p.small.muted.person-lines', { text: summaryText(person.summary) }) : null,
       mark.note);
   }
@@ -139,6 +149,9 @@ window.PasekaPeople = function (app) {
   function renderPeople(query) {
     const main = app.page(t('nav_people'));
     main.setAttribute('data-page', 'people');
+    const head = main.querySelector('.page-head');
+    head.classList.add('has-link');
+    head.appendChild(h('a.btn.btn-small.people-me', { href: personHref(OWNER), text: t('people_me') }));
     let asked = (query || '').trim();
     let newest = null;
     let timer = null;
@@ -227,9 +240,7 @@ window.PasekaPeople = function (app) {
   function attributeName(name) { return app.capitalize(name.replace(/[_-]+/g, ' ').trim()) || name; }
 
   // Where a fact comes from, after the words of its dates.
-  function origin(when, ref) {
-    return h('p.small.muted', null, when ? when + ' · ' : null, app.aimSource({ link: ref, source: ref }));
-  }
+  function origin(when, ref) { return app.sourceLine(when, { link: ref, source: ref }); }
 
   function factDates(fact) {
     return fact.valid_to_local ? t('person_from_to', { a: dayOf(fact.valid_from_local), b: dayOf(fact.valid_to_local) }) : t('person_from', { d: dayOf(fact.valid_from_local) });
@@ -239,10 +250,23 @@ window.PasekaPeople = function (app) {
     return h('li', null, h('p.person-text', { text: fact.fact }), origin(factDates(fact), fact.source_ref));
   }
 
-  // The value an attribute has now and when a source last said it.
-  function valueItem(item) {
-    return h('li', null, h('h3.aim-h', { text: attributeName(item.attribute) }), h('p.person-text', { text: item.fact.fact }),
+  // The value an attribute has now and when a source last said it, under a heading of the level `level`.
+  function valueItem(item, level) {
+    return h('li', null, h(level + '.aim-h', { text: attributeName(item.attribute) }), h('p.person-text', { text: item.fact.fact }),
       origin(t('person_stated', { d: dayOf(item.stated_local) }), item.fact.source_ref));
+  }
+
+  function valueList(items, level) {
+    return V.fold(h('ul.person-list'), items.map(function (item) { return valueItem(item, level); }), SHOWN);
+  }
+
+  // The owner's values under their topics; a topic without values is left out.
+  function valuesByTopic(items) {
+    const other = TOPICS[TOPICS.length - 1];
+    return h('div.person-topics', null, TOPICS.map(function (topic) {
+      const own = items.filter(function (item) { return (TOPICS.indexOf(item.topic) < 0 ? other : item.topic) === topic; });
+      return own.length ? h('section', null, h('h3.h3', { text: t('person_topic_' + topic) }), valueList(own, 'h4')) : null;
+    }));
   }
 
   function conflictItem(item) {
@@ -339,7 +363,7 @@ window.PasekaPeople = function (app) {
   function unconfirmedShown(id, unconfirmed) {
     const more = h('div');
     const items = unconfirmed.map(function (item) {
-      const el = valueItem(item);
+      const el = valueItem(item, 'h3');
       const under = h('div.person-under');
       el.appendChild(under);
       return { item: item, el: el, under: under };
@@ -381,9 +405,10 @@ window.PasekaPeople = function (app) {
   }
 
   // The card of the person `id` stands for, also when that is someone merged away. The goals are read apart from the
-  // rest, so neither waits for the other or hides it.
+  // rest, so neither waits for the other or hides it. The owner, whom no goal is linked to, has their values by topic
+  // and no goals.
   function renderPerson(id) {
-    const main = app.page(t('person_title'));
+    const main = app.page(t(id === OWNER ? 'people_me' : 'person_title'));
     main.setAttribute('data-page', 'person');
     const head = main.querySelector('.page-head');
     const body = h('div.person-card');
@@ -393,7 +418,7 @@ window.PasekaPeople = function (app) {
     goals.appendChild(goalsBox);
 
     app.fillBox(body, function () {
-      app.fillBox(goalsBox, function () { return app.liveAims(personPath(id) + '/goals'); }, goalsShown, failure('today_goals_failed'));
+      if (id !== OWNER) app.fillBox(goalsBox, function () { return app.liveAims(personPath(id) + '/goals'); }, goalsShown, failure('today_goals_failed'));
       return api('GET', personPath(id));
     }, function (person) {
       listed(person, 'attributes');
@@ -405,16 +430,16 @@ window.PasekaPeople = function (app) {
       const summary = app.block(t('person_summary'), '.person-summary');
       const written = person.summary ? person.summary.written_local : '';
       V.append(summary, person.summary ? [h('p.person-text', { text: summaryText(person.summary) }),
-        h('p.small.muted', { text: t('person_written', { t: dayOf(written) + ', ' + V.timeOf(written) }) })] : h('p.empty', { text: t('person_summary_none') }));
+        h('p.small.muted', { text: t('person_written', { t: app.momentText(written) }) })] : h('p.empty', { text: t('person_summary_none') }));
       const values = app.block(t('person_values'), '.person-values');
-      V.append(values, [known.confirmed.length ? V.fold(h('ul.person-list'), known.confirmed.map(valueItem), SHOWN)
+      V.append(values, [known.confirmed.length ? person.owner ? valuesByTopic(known.confirmed) : valueList(known.confirmed, 'h3')
         : h('p.empty', { text: t(person.current + person.upcoming + person.past ? 'person_values_none' : 'person_facts_none') }), cutNote(person.attributes_cut)]);
-      return [mark.note,
+      return [mark.note, ownerNote(person),
         person.aliases.length ? h('p.small.muted.person-aliases', { text: t('person_aliases', { a: person.aliases.join(', ') }) + (person.aliases_cut ? ' ' + t('person_cut') : '') }) : null,
-        h('div.cols', null, h('div.col', null, summary, values), h('div.col', null, goals)),
+        h('div.cols', null, h('div.col', null, summary, values), person.owner ? null : h('div.col', null, goals)),
         folds(person, known)];
-    }, failure('person_failed'));
+    }, failure('person_failed', id === OWNER ? 'person_you_unknown' : null));
   }
 
-  return { firstPath: firstPath, renderPeople: renderPeople, renderPerson: renderPerson };
+  return { firstPath: firstPath, personLink: personLink, renderPeople: renderPeople, renderPerson: renderPerson };
 };
