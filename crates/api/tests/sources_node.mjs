@@ -3,12 +3,9 @@
 // draws it with the connector package garmin connected, not connected, failing and off; "Connect" opens the connector's
 // page, "Disconnect" confirms and turns the package off once; a connectors failure stays inside the block while the
 // tab renders; no connector package gives one line to Settings → Connectors; a plugin with no `reads` has no block.
-// usage: node sources_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node sources_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, makeDocument, withAttr } from './dom.mjs';
+import { Node, Element, loadClient, makeDocument, withAttr } from './dom.mjs';
 
 const ACTIVITY = { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts and their goals.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: ['steps_day', 'workout'], writes: [] };
 const NOTES = { name: 'notes', version: '0.1.0', class: 'product', enabled: true, title: 'Notes', summary: 'Fictional notes.', has_program: true, tabs: ['web'], settings_count: 0, reads: [], writes: [] };
@@ -74,7 +71,6 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function go(hash) { sandbox.location.hash = hash; (listeners.hashchange || []).forEach(function (fn) { fn(); }); await settle(); }
@@ -104,7 +100,7 @@ function connects(where, r) {
 }
 
 const dir = process.argv[2];
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 // Activity's tab starts with its day: the block lives only on the plugin's settings page (the owner, msg:18550).

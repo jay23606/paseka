@@ -33,11 +33,13 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   running today out of them (`totals_without_today`, asked by the view's `exclude_today`) they read "Total
   without today" and "Average without today", and the averages, of finished days, are red when `under`.
   An average's title names its days (`averages_days`) and the goal it was judged against
-  (`averages_goals`); the client computes no total and judges no goal itself. A day of the table is
+  (`averages_goals`); the client computes no total and judges no goal itself. A sum that lacks some of its
+  parts is marked only when the plugin says so: `matrix` draws the metrics a row names in `partial` and the answer in
+  `sums_partial` as `≥` with a line under the table saying what that means, and `stat` says it with the stat's `note`. A day of the table is
   a button that makes it the page's day. The look is one, dark: `base.css` alone, its
   colours only the tokens of its `:root`, each text colour at least 4.5:1 on the surfaces it is used on; a long
   word wraps by the one rule of `.main`, so no page scrolls sideways. The
-  sections are on top: Today, Goals, Agents, Plugins (`#/functions`), Settings; the calendar is linked from Today, a
+  sections are on top: Today, Goals, People, Agents, Plugins (`#/functions`), Settings; the calendar is linked from Today, a
   plugin's page from its tile on Plugins, which has the plugin's first layer of today from `/api/days` and
   names no plugin. Each page of Settings is `settingsPage` with its body. Strings are in `i18n.js`, Russian and English.
   The warning of the prompt editor is the owner's text, verbatim. Nothing names a tariff, a
@@ -66,6 +68,10 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `POST /api/people/<id>/important`. An answer is checked against C7 and goes on whole, with only the wall times and
   each attribute's `topic` added, a refusal with C7's code; a garden that is off, refuses or does not answer is never an
   empty list. The one table of topics is `src/topics.rs`.
+  The pages People (`#/people`) and a person's card (`#/people/<id>`) are `people.js`, which gets from `app.js` what the
+  pages share; their behaviour is in ADR-0130 section 5. They show the mark only as the garden last said it, an
+  `unconfirmed` attribute's value and `others` only in its own fold, a refusal never as an empty list or card, every
+  text as text and only an `https` source as a link.
 - **Who an id or a name is** comes only from the garden, never from a guess here: `who::Garden` asks C7 `people_now` and
   `people_named` for a whole answer at once, all its calls within `who::WAIT`. Goals and day summaries stay whole
   without it and say so in `people_refusal`; `GET /api/people/<id>/goals` answers its refusal.

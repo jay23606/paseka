@@ -3,12 +3,9 @@
 // stat shows the last weigh-in in kg with its time and sources; the series' bars start at the answer's `floor`, a day
 // without a weigh-in drawn as unknown; the ledger names each weigh-in's sources; the form's date starts at the shown
 // day and a save sends the view's `args` with the fields' values, an empty field left out; "Sources" names weigh-ins.
-// usage: node weight_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node weight_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, block, makeDocument, webView } from './dom.mjs';
+import { Node, Element, block, loadClient, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
 const WEB_VIEW = webView(dir, 'activity');
@@ -88,12 +85,11 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 const main = document.getElementById('main');
 
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 // The stat: the last weigh-in in kg, with its time and sources in place of a target.

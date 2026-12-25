@@ -3,12 +3,9 @@
 // night, the stat shows last night's hours with its interval and sources, the ledger lists the period's sleeps, and the
 // form sends bed, waking and the shown day to `activity_sleep_log`; with no sleep, the stat shows no value and the
 // ledger its empty line, and nothing fails.
-// usage: node sleep_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node sleep_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, block, makeDocument, webView } from './dom.mjs';
+import { Node, Element, block, loadClient, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
 const WEB_VIEW = webView(dir, 'activity');
@@ -92,8 +89,7 @@ async function tab(sleep) {
     localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
   };
   sandbox.window = sandbox;
-  vm.createContext(sandbox);
-  for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+  loadClient(dir, sandbox);
   await settle();
   return { main: document.getElementById('main'), requests: requests };
 }

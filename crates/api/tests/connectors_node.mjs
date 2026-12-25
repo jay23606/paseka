@@ -4,12 +4,9 @@
 // plugin of class `connector` has its page under Connectors with its settings view and is on neither the
 // Plugins page nor in Settings → Plugins, while the Plugins page links to the page of each product and developer
 // plugin that is on.
-// usage: node connectors_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node connectors_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, makeDocument, withAttr } from './dom.mjs';
+import { Node, Element, held, loadClient, makeDocument, withAttr } from './dom.mjs';
 
 const PLUGINS = [
   { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts and their goals.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: [], writes: [] },
@@ -82,7 +79,6 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function runTimers() { while (timers.length) { timers.shift()(); await settle(); } }
@@ -94,15 +90,15 @@ function status() { return main.querySelector('p.conn-status'); }
 function currentSubtab() { const a = withAttr(main, 'aria-current', 'page')[0]; return a ? a.textContent : null; }
 
 // The first answer is held back: the loading line shows while the checks run.
-let release = null;
-routes['GET /api/connectors'] = function () { return new Promise(function (r) { release = function () { r({ body: CONNECTORS }); }; }); };
+let wait = held();
+routes['GET /api/connectors'] = function () { return wait.answer; };
 const dir = process.argv[2];
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 check(currentSubtab() === 'Connectors', 'the Connectors sub-tab is current, got ' + currentSubtab());
 check(!status().hidden && status().textContent.indexOf('Checking the connectors') === 0, 'a loading line shows while the checks run, got «' + status().textContent + '»');
 check(rows().length === 0, 'no rows before the host answers');
-release();
+wait.release({ body: CONNECTORS });
 await settle();
 check(status().hidden, 'the loading line goes once the host answered');
 check(JSON.stringify(rows().map(function (r) { return r.getAttribute('data-connector'); })) === '["garmin","searcher","weather"]', 'one row per entry in the host\'s order');
@@ -130,13 +126,13 @@ check(asked('GET /api/connectors') === 1, 'the page asks the host once, got ' + 
 }
 
 // "Check again" asks the host once more and redraws from its answer.
-routes['GET /api/connectors'] = function () { return new Promise(function (r) { release = function () { r({ body: CONNECTORS.slice(2) }); }; }); };
+wait = held();
 const again = main.querySelector('button.conn-again');
 again.click();
 await settle();
 check(asked('GET /api/connectors') === 2, '"Check again" asks the host once more, got ' + asked('GET /api/connectors'));
 check(again.disabled && !status().hidden && rows().length === 0, 'the loading line shows again while the checks run');
-release();
+wait.release({ body: CONNECTORS.slice(2) });
 await settle();
 check(rows().length === 1 && rows()[0].getAttribute('data-connector') === 'weather' && !again.disabled, 'the page shows the new answer only');
 

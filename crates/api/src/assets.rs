@@ -187,6 +187,7 @@ mod tests {
             "/views.js",
             "/i18n.js",
             "/calendar.js",
+            "/people.js",
             "/base.css",
             "/icon.svg",
         ] {

@@ -3,12 +3,9 @@
 // whose row's `states` (or the answer's `sums_states` for the sums line) says `met` is green (`goal-met`), `over` and
 // a finished day's `under` red (`goal-missed`); a cell without a state stays plain, and `under` of today or of a week
 // that holds today is not marked. A second answer, a past week, marks its sums line's `under` red.
-// usage: node goals_node.mjs <dir of i18n.js, views.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node goals_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, block, makeDocument, webView } from './dom.mjs';
+import { Node, Element, block, loadClient, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
 const WEB_VIEW = webView(dir, 'activity');
@@ -83,12 +80,11 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'en' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 const main = document.getElementById('main');
 
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 // The table shows its main columns first (the push-ups and steps, the columns with a number); "In detail" shows all.

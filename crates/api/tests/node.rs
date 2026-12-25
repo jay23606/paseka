@@ -160,7 +160,8 @@ fn sub_tabs_draw_their_own_blocks_and_cards_show_what_is_missing_at_a_glance() {
 /// and the important days hold before anything answers them; Today draws its tiles with their goals and bars, a running
 /// day never missed, and always the rolling seven days, and a refusal of a plugin, of the days, of the questions or of
 /// the goals leaves its other blocks; a past day lists its layers with links into the plugins on that day; Agents is the
-/// board; the sections are Today, Goals, Agents, Plugins and Settings, and a stored theme of an older client changes nothing.
+/// board; the sections are Today, Goals, People, Agents, Plugins and Settings, and a stored theme of an older client
+/// changes nothing.
 #[test]
 fn the_calendar_week_follows_the_setting_and_reads_only_the_plugins_days() {
     node("calendar_node.mjs");
@@ -174,6 +175,16 @@ fn the_calendar_week_follows_the_setting_and_reads_only_the_plugins_days() {
 #[test]
 fn the_goals_page_shows_each_goal_and_only_what_the_server_says_of_a_change() {
     node("goals_page_node.mjs");
+}
+
+/// People: the search asks once the typing pauses and no older answer replaces a newer one; the tiles keep the server's
+/// order and load page by page; the star is locked while saved, and refused or lost shows the server's mark. A person's
+/// card, also at the id of someone merged away: summary, confirmed values, live goals, and folded with their counts all
+/// facts, other versions, contradictions and, only there, what is not confirmed for long; each failure, whole or of one
+/// part, a cut list and an empty card each in their own words; markup is text and only an `https` source a link.
+#[test]
+fn people_are_found_and_marked_and_a_card_shows_what_the_garden_holds() {
+    node("people_node.mjs");
 }
 
 /// Agents: every card the board answers is in one of three columns with the server's counts, what waits for the owner

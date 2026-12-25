@@ -2,12 +2,9 @@
 // page's own text in Russian, never the host's English words with the raw key, and the field goes back to the stored
 // value, 3, instead of keeping 9; the same holds for the "min gap" field (stored 2, refused 9). The dashboard's `i18n.js`, `views.js`, `calendar.js` and `app.js` run on the stand-in
 // DOM of `dom.mjs`; `fetch` answers the bootstrap and the core settings, and refuses the POST with `invalid`.
-// usage: node core_refusal_node.mjs <dir of i18n.js, views.js, calendar.js and app.js>; exit 0 when every check holds.
-import fs from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
+// usage: node core_refusal_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, loadClient, makeDocument } from './dom.mjs';
 
 const dir = process.argv[2];
 const RUSSIAN_NOTE = 'Такое значение не подходит. Осталось прежнее.';
@@ -68,10 +65,9 @@ const sandbox = {
   localStorage: { getItem: function (k) { return k === 'paseka.lang' ? 'ru' : null; }, setItem: function () {} },
 };
 sandbox.window = sandbox;
-vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
-for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
+loadClient(dir, sandbox);
 await settle();
 
 const main = document.getElementById('main');

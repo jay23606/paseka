@@ -3,13 +3,10 @@
 // usage: node goals_page_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, refusal, runTests, withAttr } from './dom.mjs';
+import { goal, held, lost, openClient, refusal, runTests, shell, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const entry = function (id, text, source, link) { return Object.assign({ id, aim: 1, at: 1894000000 + id, text, source }, link ? { link } : {}); };
-const goal = function (id, state, gist, more) {
-  return Object.assign({ id, state, gist, done_when: 'condition ' + id, links: [], revision: 1, created_at: 1893000000 + id, journal: [] }, more);
-};
 const step = function (owner, text) { return { text, owner }; };
 
 const GOALS = function () {
@@ -41,12 +38,9 @@ const GOALS = function () {
 
 // A page over `goals`. `on(method, target, body, apply)` may answer first; `apply()` makes the store's own answer.
 async function open(goals, on) {
-  const shell = {
-    '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings: { today: TODAY }, plugins: [] },
-    '/api/settings': { today: TODAY }, '/api/plugins': [],
-  };
+  const common = shell(TODAY);
   const store = function (method, target, body) {
-    if (shell[target]) return { body: shell[target] };
+    if (common[target]) return { body: common[target] };
     const listed = /^\/api\/goals\?state=(\w+)$/.exec(target);
     if (listed) return { body: { aims: goals.filter(function (g) { return g.state === listed[1]; }), cut: false } };
     const [, id, what] = /^\/api\/goals\/(\d+)(?:\/(state|edit))?$/.exec(target);
@@ -81,14 +75,13 @@ const tests = {
     const c = await open(GOALS());
     assert.deepEqual(c.nav.querySelectorAll('a.tab').slice(0, 2).map(function (a) { return a.getAttribute('href'); }), ['#/', '#/goals']);
     assert.deepEqual(columns.map(c.group), [[8, 7, 6, 5], [1, 9], [2], [3], [4], []]);
-    const asked = function () { return c.requests.map(function (r) { return r[1]; }).filter(function (p) { return p.startsWith('/api/goals'); }); };
     const live = ['open', 'draft', 'looks_done'].map(function (st) { return '/api/goals?state=' + st; });
-    assert.deepEqual(asked(), live);
+    assert.deepEqual(c.targets('/api/goals'), live);
     const box = c.main.querySelector('input.switch');
     box.checked = true;
     box.dispatch('change');
     await c.settle();
-    assert.deepEqual(asked().slice(3), ['/api/goals?state=done', '/api/goals?state=rejected']);
+    assert.deepEqual(c.targets('/api/goals').slice(3), ['/api/goals?state=done', '/api/goals?state=rejected']);
     assert.deepEqual(c.group('closed'), [11, 10]);
     await c.openGoal(10);
     assert.deepEqual(c.card(10).querySelectorAll('button').length, 1, 'a closed goal has no action');
@@ -155,10 +148,10 @@ const tests = {
   },
 
   async 'a change locks its goal and shows what the server then answers'() {
-    let release;
+    const wait = held();
     const c = await open(GOALS(), function (method, target, body, apply) {
       if (method !== 'POST') return null;
-      return new Promise(function (resolve) { release = function () { const a = apply(); a.body.gist = 'an echo'; resolve(a); }; });
+      return wait.answer.then(function () { const a = apply(); a.body.gist = 'an echo'; return a; });
     });
     await c.openGoal(1);
     await c.press(1, 'Edit the goal');
@@ -166,7 +159,7 @@ const tests = {
     const locked = function (id) { return ['button', 'textarea'].flatMap(function (tag) { return c.card(id).querySelectorAll(tag); }).every(function (e) { return e.disabled; }); };
     assert.deepEqual([locked(1), locked(9), c.note(1)], [true, false, 'Saving…']);
     assert.equal(c.card(1).querySelector('button.aim-open').textContent, 'The permit is issued');
-    release();
+    wait.release();
     await c.settle();
     assert.deepEqual([locked(1), c.card(1).querySelector('button.aim-open').textContent], [false, 'A new gist']);
   },
@@ -192,8 +185,8 @@ const tests = {
     let made = false;
     let down = false;
     const c = await open(GOALS(), function (method, target, body, apply) {
-      if (method === 'POST') { if (made) apply(); return Promise.reject(new Error('lost')); }
-      return down ? Promise.reject(new Error('lost')) : null;
+      if (method === 'POST') { if (made) apply(); return lost(); }
+      return down ? lost() : null;
     });
     await c.press(5, 'Yes, it is done');
     assert.deepEqual([c.note(5), c.group('looks_done')], ['The server did not answer. The goal is shown as the server has it now.', [8, 7, 6, 5]]);
@@ -215,7 +208,6 @@ const tests = {
     await c.openGoal(5);
     const field = function (tag) { return c.card(5).querySelector('form').querySelector(tag); };
     const refused = function () { return refusal(400, 'invalid', 'a synthetic refused value'); };
-    const lost = function () { return Promise.reject(new Error('lost')); };
     for (const [button, reply] of [['Yes, it is done', refused], ['Not needed', lost]]) {
       answer = reply;
       await c.press(5, 'Edit the step');

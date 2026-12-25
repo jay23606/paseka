@@ -381,10 +381,10 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .bcard-open { color: inherit; text-decoration: none; }
 .bcard-open:hover { text-decoration: underline; }
 .bcard:not(.is-owner):has(.bcard-open:hover) { border-color: var(--line-hover); }
-.agents-next > .bcol-head { margin: 0; cursor: pointer; }
-.agents-next > .bcol-head::before { content: '▸'; color: var(--muted); }
-.agents-next[open] > .bcol-head::before { content: '▾'; }
-.agents-next > .home-box { margin-top: 8px; }
+.blk-fold > .bcol-head { margin: 0; cursor: pointer; }
+.blk-fold > .bcol-head::before { content: '▸'; color: var(--muted); }
+.blk-fold[open] > .bcol-head::before { content: '▾'; }
+.blk-fold > .fold-body { margin-top: 8px; }
 /* One card of the board (read only): status, task, now and rounds beside the report. */
 .card-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .card-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
@@ -581,6 +581,23 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .aim-h { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .aim-entry { padding: 6px 0; border-top: 1px solid var(--line-hover); }
 .aim-entry:first-child { padding-top: 0; border-top: 0; }
+
+/* ---------- People and a person's card ---------- */
+.people-found, .people-list, .person-card, .person-folds { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+:is(.people-said, .star-note):empty { display: none; }
+.person-lines { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.star { flex: none; min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: var(--r-small); background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.star:hover { background: var(--panel2); }
+.person .star { margin: -5px -6px 0 0; }
+.star[aria-pressed="true"] { color: var(--warn); }
+.star[aria-pressed]:disabled { color: var(--muted); cursor: wait; }
+/* Above the link that covers the tile. */
+.person :is(.star, .star-note) { position: relative; z-index: 1; }
+.person-text { max-width: 80ch; }
+.person-list > li { padding: 8px 0; border-top: 1px solid var(--line); }
+.person-list > li:first-child { padding-top: 0; border-top: 0; }
+.facts-next { margin-top: 6px; }
+.person-under:not(:empty) { margin: 6px 0 0 12px; }
 
 /* ---------- the calendar and the day page (ADR-0187) ---------- */
 /* A day's state: met green, missed amber, no data grey; an open day, today and later days plain. */
