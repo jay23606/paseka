@@ -65,6 +65,15 @@ HEADS_SLICE = 'hive-heads.slice'
 URGENT_SLICE = 'hive-urgent.slice'
 # The workspace rule for a long step: start it detached, write no result line and end the turn.
 RESULT_LINE_RE = re.compile(r'[\s\ufeff*#>_`]*RESULT\s*:', re.I)
+MARKDOWN = '*#>_`'
+
+
+def result_token(line, token):
+    """Whether `line` is a RESULT line with the word `token` ([NEWS], [SERIES-STOPPED]), Markdown marks around it
+    aside."""
+    return bool(RESULT_LINE_RE.match(line)) and token in (word.strip(MARKDOWN) for word in line.split())
+
+
 # «RESULT: disputed ...»: the worker says the task itself is wrong (its premise, a required artifact, its acceptance)
 # and shows why. Neither the gate nor the judge fails such a round; the card waits for its author (api.WAIT_DISPUTED).
 DISPUTED_RE = re.compile(r'(?:disputed|оспорено)\b', re.I)
@@ -1837,12 +1846,12 @@ class Dispatcher:
         last = workers[-1] if workers else None
         gate = self.conn.execute('SELECT * FROM gates WHERE card_id=? ORDER BY id DESC LIMIT 1', (card_id,)).fetchone()
         report = (last['report'] or '') if last else ''
-        result_line = report.splitlines()[0] if report else ''
+        result_line = (report.strip().splitlines() or [''])[0]  # as the other readers of the RESULT line find it
+        news = result_token(result_line, '[NEWS]')
         payload = {
             'result_line': result_line,
-            'result': {'news': result_line.startswith('RESULT:') and '[NEWS]' in result_line.split(),
-                       'series_stopped': bool(c['series_stopped']) or (
-                           result_line.startswith('RESULT:') and '[SERIES-STOPPED]' in result_line.split())},
+            'result': {'news': news, 'series_stopped': bool(c['series_stopped'])
+                       or result_token(result_line, '[SERIES-STOPPED]')},
             'card_class': c['card_class'], 'owner_visible': bool(c['owner_visible']),
             'loop_stopped': bool(self.conn.execute("SELECT 1 FROM events WHERE card_id=? AND kind='loop_stopped'", (card_id,)).fetchone()),
             'source': 'hive', 'card_id': card_id, 'state': state, 'reason': reason, 'title': c['title'],
@@ -1855,9 +1864,7 @@ class Dispatcher:
             'steers': [{k: s[k] for k in ('id', 'by', 'delivery', 'run')} for s in api.steer_deliveries(self.conn, card_id)],
             'workdir': c['workdir'], 'next_actor': 'secretary',
             'how_to_read': f"{self.cfg['card_show_command']} {card_id}",
-            'note': (self.cfg['texts']['series_news_note'] if c['card_class'] == 'series_run'
-                     and result_line.startswith('RESULT:') and '[NEWS]' in result_line.split() else
-                     self.cfg['texts']['result_note'])}
+            'note': self.cfg['texts']['series_news_note' if c['card_class'] == 'series_run' and news else 'result_note']}
         if state == 'done':
             row = self.conn.execute("SELECT data FROM events WHERE card_id=? AND kind='judge' ORDER BY id DESC LIMIT 1",
                                     (card_id,)).fetchone()
