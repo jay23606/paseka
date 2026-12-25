@@ -4,9 +4,9 @@
 //! `garden_forget_take` and `garden_forget_done`, the night's entity merges `garden_merge_take`
 //! and `garden_merge_done` with the owner's `garden_merge_review` and `garden_merge_undo`, the
 //! split of an entity `garden_split` and its `garden_split_undo`, the owner's `garden_forget`,
-//! `garden_dated`, `garden_people`, `garden_person`, `garden_person_facts` and
-//! `garden_person_important`, the summaries of people `garden_summary_take` and
-//! `garden_summary_done`, the places bed's search `garden_places_search` and its writes
+//! `garden_dated`, `garden_people`, `garden_people_named`, `garden_people_now`, `garden_person`,
+//! `garden_person_facts` and `garden_person_important`, the summaries of people
+//! `garden_summary_take` and `garden_summary_done`, the places bed's search `garden_places_search` and its writes
 //! `garden_places_write`, `garden_places_verdict` and `garden_places_profile`.
 //! Search and pointers answer with facts and with the seedbed records not yet processed and not
 //! forgotten, marked `unprocessed`; search also with the processed records of curated documents
@@ -1347,6 +1347,44 @@ impl<R: Retriever> Garden<R> {
         now: UnixTime,
     ) -> Result<c7::PeopleResponse, ApiError> {
         people::people(self.conn.read(), req, now)
+    }
+
+    /// Who each name of `req` is, where there is no doubt (ADR-0178 section 10). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Invalid`] for no names or more than [`people::MAX_NAMES`]; failures of the
+    /// store.
+    pub fn garden_people_named(
+        &self,
+        req: &c7::PeopleNamedRequest,
+    ) -> Result<c7::PeopleNamedResponse, ApiError> {
+        if req.names.is_empty() || req.names.len() > people::MAX_NAMES {
+            return Err(ApiError::Invalid(format!(
+                "`names` holds 1 to {} names",
+                people::MAX_NAMES
+            )));
+        }
+        people::named(self.conn.read(), &req.names)
+    }
+
+    /// The people the ids of `req` stand for now (ADR-0178 section 10). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Invalid`] for no ids, more than [`people::MAX_IDS`] or an answer over
+    /// [`people::MAX_PAGE_BYTES`] with its names cut; failures of the store.
+    pub fn garden_people_now(
+        &self,
+        req: &c7::PeopleNowRequest,
+    ) -> Result<c7::PeopleNowResponse, ApiError> {
+        if req.entities.is_empty() || req.entities.len() > people::MAX_IDS {
+            return Err(ApiError::Invalid(format!(
+                "`entities` holds 1 to {} ids",
+                people::MAX_IDS
+            )));
+        }
+        people::now(self.conn.read(), &req.entities)
     }
 
     /// The card of a person at `now` (ADR-0199). Reads only.

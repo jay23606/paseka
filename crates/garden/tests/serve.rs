@@ -375,12 +375,43 @@ fn first_person(socket: &Path) -> c7::Person {
     page.people.into_iter().next().unwrap()
 }
 
-/// Marks Ada Example, one of the two people of the garden behind `socket`, reads the card and the
-/// facts, and is refused for an entity the garden does not hold.
+/// Asks who Ada Example, whose id is `id`, is by name and by id over `socket`, and is refused for
+/// no names and no ids.
+fn look_up_ada(socket: &Path, id: &str) {
+    let asked = json!({"names": ["ada example", "Nobody"]});
+    let named: c7::PeopleNamedResponse =
+        serde_json::from_slice(&ok(socket, "people_named", &asked)).unwrap();
+    let people: Vec<Option<String>> = named
+        .answers
+        .into_iter()
+        .map(|a| a.person.map(|p| p.entity))
+        .collect();
+    assert_eq!(people, [Some(id.to_owned()), None]);
+    let ids = json!({"entities": ["p-nobody", id]});
+    let now: c7::PeopleNowResponse =
+        serde_json::from_slice(&ok(socket, "people_now", &ids)).unwrap();
+    let statuses: Vec<c7::EntityStatus> = now.answers.iter().map(|a| a.status).collect();
+    assert_eq!(
+        statuses,
+        [c7::EntityStatus::Unknown, c7::EntityStatus::Person]
+    );
+    assert_eq!(now.people[0].entity, id);
+    for (method, body) in [
+        ("people_named", json!({"names": []})),
+        ("people_now", json!({"entities": []})),
+    ] {
+        let answer = refused(post(socket, method, &body));
+        assert_eq!(answer, (400, c7::ErrorCode::InvalidRequest), "{method}");
+    }
+}
+
+/// Marks Ada Example, one of the two people of the garden behind `socket`, looks them up, reads
+/// the card and the facts, and is refused for an entity the garden does not hold.
 fn mark_ada(socket: &Path) {
     let ada = json!({"q": "ada example"});
     let found: c7::PeopleResponse = serde_json::from_slice(&ok(socket, "people", &ada)).unwrap();
     let id = found.people[0].entity.clone();
+    look_up_ada(socket, &id);
     let marked: c7::PersonImportantResponse = serde_json::from_slice(&ok(
         socket,
         "person_important",

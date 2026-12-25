@@ -382,6 +382,83 @@ pub(crate) enum Named {
     Ambiguous(Vec<Entity>),
 }
 
+/// The names and aliases of the live entities of one kind, or of every identity kind
+/// ([`EntityKind::is_identity`]), matched on the levels of [`Edge::name`]. Their
+/// transliterations are read once, for the first name without an equal one.
+pub(crate) struct Names<'a> {
+    store: &'a Store,
+    kind: Option<EntityKind>,
+    keys: Option<Vec<(EntityId, Vec<char>)>>,
+}
+
+impl<'a> Names<'a> {
+    /// The names of the entities of `kind`, of every identity kind without one.
+    pub(crate) fn new(store: &'a Store, kind: Option<EntityKind>) -> Self {
+        Self {
+            store,
+            kind,
+            keys: None,
+        }
+    }
+
+    /// The entities with a name or alias equal to `name`, else those with an equal
+    /// transliteration ([`translit::key`]); by id.
+    pub(crate) fn equal(&mut self, name: &str) -> Result<Vec<Entity>, StoreError> {
+        let mut found = self.store.find_entities(name)?;
+        found.retain(|e| self.fits(e.kind));
+        if found.is_empty() {
+            found = self.spelled(name, |want, key| want == key)?;
+        }
+        Ok(found)
+    }
+
+    /// The entities with a name or alias whose transliteration is at most one edit apart from
+    /// that of `name` ([`one_edit_alike`]); by id.
+    fn near(&mut self, name: &str) -> Result<Vec<Entity>, StoreError> {
+        self.spelled(name, one_edit_alike)
+    }
+
+    fn fits(&self, kind: EntityKind) -> bool {
+        self.kind.map_or(kind.is_identity(), |want| kind == want)
+    }
+
+    /// The entities with a transliterated name that is `alike` that of `name`; by id.
+    fn spelled(
+        &mut self,
+        name: &str,
+        alike: fn(&[char], &[char]) -> bool,
+    ) -> Result<Vec<Entity>, StoreError> {
+        let want: Vec<char> = translit::key(name).chars().collect();
+        if want.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.keys.is_none() {
+            let mut names = self.store.entity_names()?;
+            names.retain(|(_, kind, _)| self.fits(*kind));
+            let keys: Vec<(EntityId, Vec<char>)> = names
+                .into_iter()
+                .map(|(id, _, n)| (id, translit::key(&n).chars().collect()))
+                .collect();
+            self.keys = Some(keys);
+        }
+        let mut ids: Vec<&EntityId> = self
+            .keys
+            .iter()
+            .flatten()
+            .filter(|(_, key)| alike(&want, key))
+            .map(|(id, _)| id)
+            .collect();
+        ids.dedup();
+        ids.into_iter()
+            .map(|id| {
+                self.store
+                    .entity(id)?
+                    .ok_or_else(|| StoreError::Corrupt(format!("entity {}: gone", id.0)))
+            })
+            .collect()
+    }
+}
+
 /// What reconciliation found for a candidate that passed the checks.
 enum Verdict {
     Duplicate(FactId),
@@ -1180,57 +1257,16 @@ impl<'a> Edge<'a> {
         if kind.is_some_and(|k| !k.is_identity()) {
             return Ok(Named::New);
         }
-        let fits = |k: EntityKind| kind.map_or(k.is_identity(), |want| k == want);
-        let mut found = self.store.find_entities(name)?;
-        found.retain(|e| fits(e.kind));
+        let mut names = Names::new(self.store, kind);
+        let mut found = names.equal(name)?;
         if found.is_empty() {
-            found = self.near(name, fits)?;
+            found = names.near(name)?;
         }
         Ok(match found.len() {
             0 => Named::New,
             1 => Named::Known(found.swap_remove(0)),
             _ => Named::Ambiguous(found),
         })
-    }
-
-    /// Entities of a kind that `fits` with a name or alias transliterated as `name` is, else,
-    /// when both have [`MIN_FUZZY_CHARS`] characters or more, one edit apart from it; by id.
-    fn near(
-        &self,
-        name: &str,
-        fits: impl Fn(EntityKind) -> bool,
-    ) -> Result<Vec<Entity>, EdgeError> {
-        let want: Vec<char> = translit::key(name).chars().collect();
-        if want.is_empty() {
-            return Ok(Vec::new());
-        }
-        let keys: Vec<(EntityId, Vec<char>)> = self
-            .store
-            .entity_names()?
-            .into_iter()
-            .filter(|(_, kind, _)| fits(*kind))
-            .map(|(id, _, n)| (id, translit::key(&n).chars().collect()))
-            .collect();
-        let mut ids: Vec<&EntityId> = keys
-            .iter()
-            .filter(|(_, k)| *k == want)
-            .map(|(id, _)| id)
-            .collect();
-        if ids.is_empty() {
-            ids = keys
-                .iter()
-                .filter(|(_, k)| one_edit_alike(&want, k))
-                .map(|(id, _)| id)
-                .collect();
-        }
-        ids.dedup();
-        ids.into_iter()
-            .map(|id| {
-                self.store
-                    .entity(id)?
-                    .ok_or_else(|| EdgeError::Corrupt(id.0.clone()))
-            })
-            .collect()
     }
 
     /// When `c` was said: its `observed_at`, else the time its seedbed record was written, else
