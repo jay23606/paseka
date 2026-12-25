@@ -1500,7 +1500,7 @@
     api('GET', daysPath(day, day)).then(function (answer) {
       const merged = C.layers(answer);
       V.clear(recordsBox);
-      recordsBox.appendChild(C.dayRecords(day, merged.rows, today));
+      V.append(recordsBox, [C.dayRecords(day, merged.rows, today, merged.failed.length > 0), pluginRefusals(merged.failed)]);
     }, function (err) {
       if (err.status === 401) return;
       V.clear(recordsBox);
