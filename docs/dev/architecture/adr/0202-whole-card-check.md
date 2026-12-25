@@ -55,7 +55,8 @@ check that looks at the fields of a card and sees that they contradict each othe
 4. **Questions** (`card_question`, `card_answer`). A contradiction or `other_person` found on a card
    is a row of `card_question` (schema 26). `card_question` answers one open question at a time,
    the oldest about the owner first, then about close people, and the number open; those about
-   anyone else are kept and not asked. A question closes by itself once its digest item is closed
+   anyone else are kept and not asked, and so are those of `other_person` after a person's first
+   three: a card that mixes several people is a wrong merge to undo, not dozens of questions. A question closes by itself once its digest item is closed
    or one of its facts is no longer current. `card_answer` applies the owner's words: `first` or
    `second` holds (the digest's `accept` and `reject`), `both` (the change is undone and the pair
    kept apart; for `other_person`, the fact is about this person), or `move`, which splits the

@@ -205,14 +205,14 @@ pub struct CardQuestion {
 #[serde(deny_unknown_fields)]
 pub struct CardQuestionRequest {}
 
-/// The oldest open question about the owner, else about a close person (see `CardTakeRequest`); absent when there is none.
+/// The oldest open question about the owner, else about a close person (see `CardTakeRequest`), of `other_person` the first three of a person only; absent when there is none.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CardQuestionResponse {
     /// See [`CardQuestion`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<CardQuestion>,
-    /// Open questions about the owner and close people.
+    /// Open questions about the owner and close people, `other_person` counted for the first three facts of a person only.
     pub open: u64,
 }
 

@@ -447,3 +447,27 @@ fn a_later_fact_of_a_lesser_source_replaces_all_but_the_owners_word() {
     );
     assert!(!current(g.store(), "f-raw") && current(g.store(), "f-word"));
 }
+
+/// A card that mixes several people asks about three of their facts and keeps the other findings.
+#[test]
+fn a_mixed_card_asks_about_three_facts_at_most() {
+    let mut store = people_store(&[]);
+    store.keep_owner("Ada Example", &[]).unwrap();
+    let ids: Vec<String> = (0..5).map(|n| format!("f-{n}")).collect();
+    let facts: Vec<Fact> = ids
+        .iter()
+        .map(|id| said(id, OWNER, &format!("Bea said {id}."), T0))
+        .collect();
+    store.insert_facts(&facts).unwrap();
+    let mut g = lexical(store);
+    let findings = ids
+        .iter()
+        .map(|id| found(id, None, c7::CardRelation::OtherPerson))
+        .collect();
+    let outcomes = hand(&mut g, OWNER, &[], findings);
+    assert!(outcomes.iter().all(|o| o.question_id.is_some()));
+    assert_eq!(asked(&g).1, 3);
+    let first = outcomes[0].question_id.unwrap();
+    answer(&mut g, first, c7::CardAnswerKind::Both, None).unwrap();
+    assert_eq!(asked(&g).1, 2, "an answer brings no fourth question");
+}

@@ -32,6 +32,11 @@ const MAX_NOTE: usize = 500;
 /// Whether an earlier check read the fact over alias `f`.
 const CHECKED: &str = "EXISTS (SELECT 1 FROM card_checked c WHERE c.fact = f.id)";
 
+/// Whether the question over alias `q` is asked at all: a card that mixes several people holds
+/// dozens of facts about others, and the first three questions tell the owner as much.
+const ASKED: &str = "(q.relation <> 'other_person' OR (SELECT count(*) FROM card_question o
+    WHERE o.entity = q.entity AND o.relation = 'other_person' AND o.id <= q.id) <= 3)";
+
 /// A question over alias `q` that still waits for the owner: not closed, its facts current and its
 /// digest item, if it has one, open.
 const OPEN: &str = "q.closed_at IS NULL
@@ -399,7 +404,7 @@ fn questions(c: &Connection, more: &str) -> Result<Vec<Question>, StoreError> {
 pub(crate) fn question(store: &Store) -> Result<c7::CardQuestionResponse, ApiError> {
     let open = questions(
         store.conn(),
-        &format!("(about = ?1 OR about IN ({CLOSE})) ORDER BY about = ?1 DESC, q.id"),
+        &format!("(about = ?1 OR about IN ({CLOSE})) AND {ASKED} ORDER BY about = ?1 DESC, q.id"),
     )?;
     let count = open.len() as u64;
     let Some(q) = open.into_iter().next() else {

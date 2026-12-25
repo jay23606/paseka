@@ -4508,14 +4508,14 @@
     },
     "CardQuestionResponse": {
       "type": "object",
-      "description": "The oldest open question about the owner, else about a close person (see `CardTakeRequest`); absent when there is none.",
+      "description": "The oldest open question about the owner, else about a close person (see `CardTakeRequest`), of `other_person` the first three of a person only; absent when there is none.",
       "properties": {
         "question": {
           "$ref": "#/$defs/CardQuestion"
         },
         "open": {
           "type": "integer",
-          "description": "Open questions about the owner and close people.",
+          "description": "Open questions about the owner and close people, `other_person` counted for the first three facts of a person only.",
           "minimum": 0
         }
       },
