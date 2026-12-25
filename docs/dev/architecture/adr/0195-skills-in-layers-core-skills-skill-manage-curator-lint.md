@@ -104,6 +104,9 @@ Deviations from `tools/skill_manager_tool.py`:
 - `delete` archives instead of deleting (above); the reference deletes outside its curator.
 - `SKILL.md` and `<any>/SKILL.md` as `file_path` name the skill's own `SKILL.md`; the reference
   joins the second form under the skill directory.
+- A directory named `assets`, `references`, `scripts` or `templates` is left out of the search for
+  a skill only inside a skill, as the engine's index does; the reference leaves it out everywhere,
+  so `create` would overwrite a skill in a category of that name.
 - The not-found text names no profile, and the schema's description names no product path,
   pinning or curator command: it says that new skills go into the agent's own skills and that
   `core/` and `plugin-*/` are read-only.

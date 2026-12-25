@@ -365,6 +365,35 @@ fn resolve_existing(path: &Path) -> io::Result<PathBuf> {
     fs::canonicalize(probe)
 }
 
+/// The directories below `dir` that hold a `SKILL.md`, in path order, `dir` itself left out:
+/// outside hidden directories and, as the engine's index, outside the supporting directories
+/// ([`ALLOWED_SUBDIRS`]) of a skill, never following a link. A directory with one of those names
+/// that is not inside a skill is a category like any other.
+pub(super) fn skills_below(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(next) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&next) else {
+            continue;
+        };
+        let in_skill = next.join("SKILL.md").is_file();
+        if in_skill && next != dir {
+            found.push(next);
+        }
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let file_name = file_name.to_string_lossy();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            let supporting = in_skill && ALLOWED_SUBDIRS.contains(&&*file_name);
+            if is_dir && !file_name.starts_with('.') && !supporting {
+                stack.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
 /// The skills directory the tool works on.
 struct Skills<'a> {
     dir: &'a Path,
@@ -380,30 +409,10 @@ impl Skills<'_> {
     }
 
     /// Every directory of a skill named `name` (a directory of that name holding a `SKILL.md`)
-    /// in path order, outside hidden directories and skills' supporting directories, never
-    /// following a link.
+    /// in path order, as [`skills_below`] finds them.
     fn find_all(&self, name: &str) -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        let mut stack = vec![self.dir.to_path_buf()];
-        while let Some(next) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&next) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let file_name = entry.file_name();
-                let file_name = file_name.to_string_lossy();
-                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
-                if !is_dir || file_name.starts_with('.') || ALLOWED_SUBDIRS.contains(&&*file_name) {
-                    continue;
-                }
-                let path = entry.path();
-                if file_name == name && path.join("SKILL.md").is_file() {
-                    found.push(path.clone());
-                }
-                stack.push(path);
-            }
-        }
-        found.sort();
+        let mut found = skills_below(self.dir);
+        found.retain(|dir| dir.file_name().is_some_and(|n| n == name));
         found
     }
 
@@ -1215,6 +1224,42 @@ mod tests {
                            "file_path": "references/api.md"})),
         );
         assert!(!s.0.join("tidy-notes/references").exists());
+    }
+
+    #[test]
+    fn a_category_named_like_a_supporting_directory_is_a_category() {
+        let s = Scratch::new("support-category");
+        for category in ALLOWED_SUBDIRS {
+            let name = format!("deploy-{category}");
+            let text = GOOD.replace("tidy-notes", &name);
+            let create = |content: &str| {
+                s.call(
+                    &json!({"action": "create", "name": name, "content": content,
+                               "category": category}),
+                )
+            };
+            ok(&create(&text));
+            assert_eq!(
+                error(&create(&text.replace("Tidy the notes.", "Other text."))),
+                format!("A skill named '{name}' already exists at {category}/{name}.")
+            );
+            let file = s.0.join(category).join(&name).join("SKILL.md");
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+            ok(&s.call(&json!({"action": "patch", "name": name,
+                               "old_string": "Tidy the notes.", "new_string": "Deploy."})));
+            ok(&s.call(&json!({"action": "delete", "name": name})));
+            assert!(!file.exists());
+        }
+        // Inside a skill such a directory holds only its files.
+        create(&s);
+        ok(
+            &s.call(&json!({"action": "write_file", "name": "tidy-notes",
+                           "file_path": "scripts/inner/SKILL.md", "file_content": GOOD})),
+        );
+        assert_eq!(
+            error(&s.call(&json!({"action": "delete", "name": "inner"}))),
+            "Skill 'inner' not found. Use skills_list() to see available skills."
+        );
     }
 
     #[test]
