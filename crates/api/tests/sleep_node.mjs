@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, block, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
-const WEB_VIEW = JSON.parse(fs.readFileSync(path.join(dir, '../../../../plugins/activity/views/web.json'), 'utf8'));
+const WEB_VIEW = webView(dir, 'activity');
 const ACTIVITY = { name: 'activity', version: '0.5.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts, weight, sleep.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: ['steps_day', 'workout', 'weight', 'sleep'], writes: ['weight', 'sleep'] };
 const NIGHT = {
   id: 3, revision: 2, kind: 'night', day: '2030-01-15', start_local: '2030-01-15 01:30', end_local: '2030-01-15 09:00',
@@ -97,8 +97,6 @@ async function tab(sleep) {
   await settle();
   return { main: document.getElementById('main'), requests: requests };
 }
-
-function block(main, id) { return main.all().find(function (e) { return e.getAttribute('id') === 'c-' + id; }) || null; }
 
 // A night: last night's hours with its interval and sources, the period's sleeps, and the form.
 {

@@ -314,6 +314,7 @@ window.PasekaI18n = (function () {
       day_today: 'Сегодня',
 
       unknown: 'неизвестно',
+      partial_sum: 'сумма неполная: часть значений неизвестна',
       no_target: 'цель не задана',
       state_met: 'в норме',
       state_over: 'больше цели',
@@ -948,6 +949,7 @@ window.PasekaI18n = (function () {
       day_today: 'Today',
 
       unknown: 'unknown',
+      partial_sum: 'the sum is not complete: some values are not known',
       no_target: 'no target set',
       state_met: 'on target',
       state_over: 'above target',

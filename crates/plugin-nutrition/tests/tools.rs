@@ -569,6 +569,172 @@ fn the_week_averages_the_finished_days_against_their_targets() {
     assert_eq!(value(&past, "/averages/carbs_g"), json!(67.5));
 }
 
+/// A meal of free items, each with its seven values and the `optional` ones given.
+fn dinner(at: &str, optional: &[Value]) -> Value {
+    let items: Vec<Value> = optional
+        .iter()
+        .enumerate()
+        .map(|(i, more)| {
+            let mut values = json!({"energy_kcal": 200, "protein_g": 10, "fat_g": 5, "carbs_g": 20,
+                "sat_fat_g": 2, "free_sugar_g": 3, "fibre_g": 4});
+            for (key, amount) in more.as_object().unwrap() {
+                values[key.as_str()] = amount.clone();
+            }
+            json!({"description": format!("dish {i}"), "values": values})
+        })
+        .collect();
+    json!({"words": "a dinner", "at": at, "force": true, "items": items})
+}
+
+#[test]
+fn a_full_day_answers_all_nine_values_of_the_day_the_week_and_the_meal() {
+    let store = Store::new("nine");
+    store.ok(
+        "nutrition_log",
+        dinner(
+            "2026-01-14 12:00",
+            &[
+                json!({"caffeine_mg": 80, "salt_g": 1.5}),
+                json!({"caffeine_mg": 0, "salt_g": 0.5}),
+            ],
+        ),
+    );
+    let day = store.ok("nutrition_day", json!({"day": "2026-01-14"}));
+    let week = store.ok(
+        "nutrition_period",
+        json!({"week": true, "exclude_today": true}),
+    );
+    for (key, item, sum, unit) in [
+        ("energy_kcal", 200.0, 400.0, "kcal"),
+        ("protein_g", 10.0, 20.0, "g"),
+        ("fat_g", 5.0, 10.0, "g"),
+        ("carbs_g", 20.0, 40.0, "g"),
+        ("sat_fat_g", 2.0, 4.0, "g"),
+        ("free_sugar_g", 3.0, 6.0, "g"),
+        ("fibre_g", 4.0, 8.0, "g"),
+        ("caffeine_mg", 0.0, 80.0, "mg"),
+        ("salt_g", 0.5, 2.0, "g"),
+    ] {
+        let stat = value(&day, &format!("/stats/{key}"));
+        assert_eq!(
+            (&stat["value"], &stat["unit"]),
+            (&json!(sum), &json!(unit)),
+            "{key}"
+        );
+        assert!(stat.get("note").is_none(), "{key}: {stat}");
+        assert_eq!(
+            value(&day, &format!("/meals/0/totals/{key}/value")),
+            json!(sum),
+            "{key}"
+        );
+        assert_eq!(
+            value(&day, &format!("/meals/0/items/1/values/{key}")),
+            json!(item),
+            "{key}"
+        );
+        assert_eq!(
+            value(&week, &format!("/days/2/totals/{key}")),
+            json!(sum),
+            "{key}"
+        );
+        assert_eq!(
+            value(&week, &format!("/averages/{key}")),
+            json!(sum),
+            "{key}"
+        );
+    }
+    // The shares of energy stay beside the grams: 4 g of 9 kcal and 6 g of 4 kcal in 400 kcal.
+    assert_eq!(value(&day, "/stats/sat_fat_share/value"), json!(9.0));
+    assert_eq!(value(&day, "/stats/free_sugar_share/value"), json!(6.0));
+    assert_eq!(value(&week, "/days/2/partial"), json!([]));
+    assert_eq!(value(&week, "/sums_partial"), json!([]));
+}
+
+#[test]
+fn caffeine_and_salt_are_unknown_partial_or_zero_and_never_mixed_up() {
+    let store = Store::new("optional");
+    // No item knows them, one of two does, each is a known zero.
+    let unknown = json!({"caffeine_mg": null});
+    let known = json!({"caffeine_mg": 80, "salt_g": 1});
+    let zero = json!({"caffeine_mg": 0, "salt_g": 0});
+    for (at, items) in [
+        ("2026-01-12 12:00", [unknown.clone(), json!({})]),
+        ("2026-01-13 12:00", [known, unknown]),
+        ("2026-01-14 12:00", [zero.clone(), zero]),
+    ] {
+        store.ok("nutrition_log", dinner(at, &items));
+    }
+    let week = store.ok("nutrition_period", json!({"to": "2026-01-14", "days": 3}));
+    for (key, part) in [("caffeine_mg", 80.0), ("salt_g", 1.0)] {
+        for (i, day, sum, whole) in [
+            (0, "2026-01-12", Value::Null, false),
+            (1, "2026-01-13", json!(part), false),
+            (2, "2026-01-14", json!(0.0), true),
+        ] {
+            let view = store.ok("nutrition_day", json!({"day": day}));
+            let stat = value(&view, &format!("/stats/{key}"));
+            assert_eq!(stat["value"], sum, "{day} {key}");
+            assert_eq!(
+                stat.get("note").and_then(Value::as_str),
+                (i == 1).then_some("not complete: some items have no value"),
+                "{day} {key}"
+            );
+            let total = value(&view, &format!("/meals/0/totals/{key}"));
+            assert_eq!(
+                (&total["value"], &total["complete"]),
+                (&sum, &json!(whole)),
+                "{day} {key}"
+            );
+            assert_eq!(
+                value(&week, &format!("/days/{i}/totals/{key}")),
+                sum,
+                "{day} {key}"
+            );
+        }
+        // Only the day of known zeros is whole.
+        assert_eq!(value(&week, &format!("/averages/{key}")), json!(0.0));
+        assert_eq!(value(&week, &format!("/averages_days/{key}")), json!(1));
+    }
+    assert_eq!(value(&week, "/days/0/partial"), json!([]));
+    assert_eq!(
+        value(&week, "/days/1/partial"),
+        json!(["caffeine_mg", "salt_g"])
+    );
+    assert_eq!(value(&week, "/days/2/partial"), json!([]));
+    assert_eq!(
+        value(&week, "/sums_partial"),
+        json!(["caffeine_mg", "salt_g"])
+    );
+    // An item that names no salt has it as an unknown value, not as a missing one.
+    let first = store.ok("nutrition_day", json!({"day": "2026-01-12"}));
+    let values = value(&first, "/meals/0/items/1/values");
+    assert_eq!(values.as_object().map(Map::len), Some(9), "{values}");
+    assert_eq!(values["salt_g"], Value::Null);
+}
+
+#[test]
+fn the_average_leaves_out_today_and_a_day_of_unknown_caffeine() {
+    let store = Store::new("optional-average");
+    for (at, items) in [
+        ("2026-01-12 12:00", json!({"caffeine_mg": 100})),
+        ("2026-01-13 12:00", json!({})),
+        ("2026-01-14 12:00", json!({"caffeine_mg": 50})),
+        // Today, still running.
+        ("2026-01-15 08:00", json!({"caffeine_mg": 300})),
+    ] {
+        store.ok("nutrition_log", dinner(at, &[items]));
+    }
+    let week = store.ok(
+        "nutrition_period",
+        json!({"week": true, "exclude_today": true}),
+    );
+    assert_eq!(value(&week, "/averages/caffeine_mg"), json!(75.0));
+    assert_eq!(value(&week, "/averages_days/caffeine_mg"), json!(2));
+    assert_eq!(value(&week, "/averages_days/energy_kcal"), json!(3));
+    // No day knows the salt: no average, never 0.
+    assert!(week["averages"].get("salt_g").is_none(), "{week}");
+}
+
 #[test]
 fn the_day_has_fat_and_carbs_stats_with_their_targets() {
     let mut store = Store::new("kbzhu");

@@ -362,6 +362,15 @@ pub(crate) fn day_totals(
     Ok((totals, items.len()))
 }
 
+/// The stored `nutrients` of an item with all nine named, an unknown one `null`.
+fn named_values(nutrients: &str) -> Values {
+    let mut named: Values = serde_json::from_str(nutrients).unwrap_or_default();
+    for key in values::SEVEN.into_iter().chain(values::OPTIONAL) {
+        named.entry(key.to_owned()).or_insert(None);
+    }
+    named
+}
+
 /// A meal with its items.
 pub(crate) fn meal_json(conn: &Connection, meal: i64) -> Result<Value, Fail> {
     let head = conn
@@ -403,7 +412,7 @@ pub(crate) fn meal_json(conn: &Connection, meal: i64) -> Result<Value, Fail> {
             "unit": r.get::<_, Option<String>>(5)?,
             "grams": r.get::<_, Option<f64>>(6)?,
             "share": r.get::<_, Option<f64>>(7)?,
-            "values": serde_json::from_str::<Value>(&nutrients).unwrap_or(Value::Null),
+            "values": named_values(&nutrients),
             "estimates": serde_json::from_str::<Value>(&estimates).unwrap_or(Value::Null),
             "source": r.get::<_, String>(10)?,
         }))

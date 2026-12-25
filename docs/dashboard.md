@@ -167,9 +167,13 @@ A plugin package of class `connector` (garmin) is on neither Plugins nor Setting
 switch and its own settings are on its page, Settings → Connectors → its name.
 
 A plugin's page has one order: the day bar, the day's summary (on Nutrition one line of calories and
-protein, the other values small under it, red only when out of their target), the day's records,
-the week Monday to Sunday, then the rest folded. A table shows its main columns (on Nutrition the
-day, calories and protein) until "In detail"; every date names its month.
+protein, and under it fat, carbs, saturated fat and free sugar in grams and as a share of energy,
+fibre, caffeine and salt, each with its target when one is set, red only when out of it), the day's
+records, the week Monday to Sunday, then the rest folded. A table shows its main columns (on
+Nutrition the day, calories and protein) until "In detail", which shows the same values as the day;
+every date names its month. A meal opens to all its values and those of each item. A value nobody
+knows is a dash; a sum some of whose parts are not known says that it is not complete, `≥` before
+its number in the meals and the week.
 
 A plugin that reads data types (Sport and movement reads steps, workouts, weight and sleep) has a block
 "Sources" at the top of its settings page: one line per installed connector package

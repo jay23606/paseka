@@ -188,17 +188,20 @@ These are read by the host and the dashboard from the tools' answers; C12 types 
   tool, its `args` (where `$day` and `$today` are replaced) and what it shows:
   - `stat`: the `Stat` at the answer's key `metric`, or at `stats.<metric>` or
     `totals.<metric>`, or the answer itself; without `metric`, one stat per item of an array
-    `stats` of `{id, title, stat}`;
+    `stats` of `{id, title, stat}`, or with `metrics` one summary of those stats, each with its
+    target and `note`;
   - `list` and `cards`: the array `items` (or `entries`, `records`, `products`, `list`,
     `results`, `candidates`), each item's text from `words`, `text`, `title`, `name`, `question`,
     `description` or `label`, a `detail` (or `summary`) line, its time from `local_at`, `time` or
     `at` or its `day`, `share` (0 to 1) drawn as a bar, and `url` and `copy`; an item of `cards` is
     a C12 `CardItem` (`contract = "1.1.0"` or later);
   - `ledger`: the records `meals`, `records`, `entries` or `items`, each with its text, time,
-    `totals` (an object of values) or `detail`, and its own `items`; the answer's `totals` is the
-    footer;
+    `totals` (an object of values, each a number or `{value, complete}`) or `detail`, and its own
+    `items`, each with its `values`; the answer's `totals` is the footer; `complete: false` marks a
+    sum that lacks some of its parts;
   - `matrix` and `series`: the rows `days`, `rows`, `series` or `points`, each with `day` and the
-    `metrics` at the row or in its `totals`; `series` starts its bars at the answer's `floor`;
+    `metrics` at the row or in its `totals`; a `matrix` marks as not complete the metrics a row's
+    `partial` and the answer's `sums_partial` name; `series` starts its bars at the answer's `floor`;
   - `waiting`: the array `waiting`, `questions`, `open` or `items`, answered as above;
   - `form` sends its `fields` to `write_tool`; `catalogue` and `settings` are the search and
     settings forms.

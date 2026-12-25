@@ -54,11 +54,20 @@ window.PasekaViews = (function () {
     return new Intl.NumberFormat(I.lang(), { maximumFractionDigits: digits === undefined ? 1 : digits }).format(n);
   }
 
-  // A value cell: a number, or "unknown" marked as such, never 0 for unknown.
-  function valueNode(value, unit) {
+  // A value cell: a number, or "unknown" marked as such, never 0 for unknown. A `partial` value, a sum the plugin
+  // says lacks some of its parts, is shown as at least that.
+  function valueNode(value, unit, partial) {
     const shown = num(value);
     if (shown === null) return h('span.value.is-unknown', { title: t('unknown') }, '—');
-    return h('span.value', null, shown, unit ? h('span.unit', { text: ' ' + unit }) : null);
+    return h('span.value' + (partial ? '.is-partial' : ''), { title: partial ? t('partial_sum') : null },
+      partial ? '≥' + shown : shown, unit ? h('span.unit', { text: ' ' + unit }) : null);
+  }
+
+  // The line that says what the partial values under `root` are; hidden when there is none.
+  function partialLine(root) {
+    const line = h('p.partial-line', { text: '≥ ' + t('partial_sum') });
+    line.hidden = !root.querySelector('.is-partial');
+    return line;
   }
 
   const UNITS = ['kcal', 'kj', 'g', 'mg', 'mcg', 'ml', 'l', 'pct', 'percent', 'share', 'min', 'h', 'km', 'm', 'kg', 'count'];
@@ -270,10 +279,19 @@ window.PasekaViews = (function () {
     return stat.state === 'over' || (stat.state === 'under' && !running);
   }
 
-  // One metric of a summary: its value, unit and label, red when out of its target, the target in its title.
+  // What a summary says under a metric: its target when one is set, and the stat's note.
+  function summaryGoal(stat, metric) {
+    if (!stat) return '';
+    const target = stat.target ? targetText(stat.target, unitText(stat.unit) || metricLabel(metric).unit) : '';
+    return [target, stat.note].filter(Boolean).join(' · ');
+  }
+
+  // One metric of a summary: its value, unit and label, red when out of its target, the target in its title. A small
+  // one has its target and note under it.
   function summaryPart(stat, metric, big, running) {
     const m = metricLabel(metric);
     const unit = unitText(stat && stat.unit) || m.unit;
+    const goal = big ? '' : summaryGoal(stat, metric);
     const known = stat && stat.value !== null && stat.value !== undefined;
     const value = known ? num(stat.value, STAT_DIGITS[stat.unit || '']) : '—';
     const label = big ? m.label.toLowerCase() : m.label;
@@ -281,20 +299,30 @@ window.PasekaViews = (function () {
     return h('span.sum-part' + (outOfTarget(stat, running) ? '.is-out' : ''), { title: title },
       big && KEY_ORDER[0] === metric ? null : h('span.sum-k', { text: label + ' ' }),
       h('span.sum-v' + (known ? '' : '.is-unknown'), { text: value }),
-      unit ? h('span.sum-u', { text: ' ' + unit }) : null);
+      known && unit ? h('span.sum-u', { text: ' ' + unit }) : null,
+      goal ? h('span.sum-goal', { text: goal }) : null);
   }
 
   // A stat with `metrics` and no `metric` is the day's summary in one block: the first two metrics on one large line
-  // (`900 kcal · protein 41 g`), the others small under it, coloured only when out of their target.
+  // (`900 kcal · protein 41 g`) with their targets under it, then a grid of the others, coloured only when out of
+  // their target.
   function drawSummary(result, comp, ctx, box) {
     const running = ctx.day === ctx.today;
     const parts = comp.metrics.map(function (metric, i) { return summaryPart(pickStat(result, metric), metric, i < 2, running); });
+    const goals = comp.metrics.slice(0, 2).map(function (metric) {
+      const goal = summaryGoal(pickStat(result, metric), metric);
+      return goal ? h('span.sum-goal', { text: metricLabel(metric).label + ': ' + goal }) : null;
+    }).filter(Boolean);
     const sep = function (list) {
       const out = [];
       list.forEach(function (node, i) { if (i) out.push(h('span.sum-sep', { text: ' · ' })); out.push(node); });
       return out;
     };
-    append(box, [h('p.sum-main', null, sep(parts.slice(0, 2))), parts.length > 2 ? h('p.sum-rest', null, sep(parts.slice(2))) : null]);
+    append(box, [
+      h('p.sum-main', null, sep(parts.slice(0, 2))),
+      goals.length ? h('p.sum-goals', null, sep(goals)) : null,
+      parts.length > 2 ? h('p.sum-rest', null, parts.slice(2)) : null,
+    ]);
   }
 
   RENDERERS.stat = function (comp, ctx, box) {
@@ -325,20 +353,29 @@ window.PasekaViews = (function () {
     return list;
   }
 
-  // The totals as `label value unit` spans; `main` keeps only the KBZhU keys when the totals
-  // hold any of them (a record's head line), the rest is in its items.
-  function totalsLine(totals, main) {
+  // The keys of a record's totals for its head line and for the opened record: the KBZhU keys and the others, or all
+  // in the head when the totals hold no KBZhU key.
+  function totalsKeys(totals) {
+    const keys = orderedKeys(totals);
+    const isMain = function (k) { return KEY_ORDER.indexOf(k) >= 0; };
+    const main = keys.filter(isMain);
+    return main.length ? { head: main, rest: keys.filter(function (k) { return !isMain(k); }) } : { head: keys, rest: [] };
+  }
+
+  // The totals as `label value unit` spans: those of `keys`, else all. A total is a number or `{value, complete}`,
+  // where `complete: false` marks a sum that lacks some of its parts.
+  function totalsLine(totals, keys) {
     const out = [];
-    let keys = orderedKeys(totals);
-    if (main && keys.some(function (k) { return KEY_ORDER.indexOf(k) >= 0; })) keys = keys.filter(function (k) { return KEY_ORDER.indexOf(k) >= 0; });
-    keys.forEach(function (key) {
+    (keys || orderedKeys(totals)).forEach(function (key) {
       let v = totals[key];
+      let partial = false;
       if (v !== null && typeof v === 'object') {
         if (!('value' in v)) return;
+        partial = v.complete === false;
         v = v.value;
       }
       const m = metricLabel(key);
-      out.push(h('span.kv', null, h('span.kv-k', { text: m.label + ' ' }), valueNode(v, m.unit)));
+      out.push(h('span.kv', null, h('span.kv-k', { text: m.label + ' ' }), valueNode(v, m.unit, partial)));
     });
     return out;
   }
@@ -352,32 +389,29 @@ window.PasekaViews = (function () {
       records.forEach(function (rec) {
         // A record of another day than the chosen one (a month's ledger) shows its day before its time.
         const at = (rec.day && rec.day !== ctx.day ? dayLabel(rec.day, true) + ' ' : '') + timeOf(rec.local_at || rec.time || rec.at);
+        const totals = rec.totals && typeof rec.totals === 'object' ? rec.totals : null;
+        const keys = totals ? totalsKeys(totals) : { head: [], rest: [] };
         const head = [
           h('span.rec-time', { text: at }),
           h('span.rec-text', { text: textOf(rec, TEXT_KEYS), title: textOf(rec, TEXT_KEYS) }),
-          rec.totals && typeof rec.totals === 'object' ? h('span.rec-totals', null, totalsLine(rec.totals, true))
+          totals ? h('span.rec-totals', null, totalsLine(totals, keys.head))
             : rec.detail ? h('span.rec-totals', { text: I.text(rec.detail) }) : null,
           itemActions(rec),
         ];
         const items = Array.isArray(rec.items) ? rec.items : [];
-        if (items.length) {
+        if (items.length || keys.rest.length) {
           lis.push(h('li.rec', null,
             h('details.rec-details', null, h('summary.rec-head', null, head),
-              h('p.rec-items-title', { text: t('ledger_items') }), itemsBlock(items))));
+              keys.rest.length ? h('p.rec-rest', null, totalsLine(totals, keys.rest)) : null,
+              items.length ? [h('p.rec-items-title', { text: t('ledger_items') }), itemsBlock(items)] : null)));
         } else {
           lis.push(h('li.rec', null, h('div.rec-head', null, head)));
         }
       });
       box.appendChild(fold(list, lis, 3, true));
       const totals = result && !Array.isArray(result) && result.totals && typeof result.totals === 'object' ? result.totals : null;
-      if (totals) {
-        const flat = {};
-        Object.keys(totals).forEach(function (k) {
-          const v = totals[k];
-          flat[k] = v && typeof v === 'object' && 'value' in v ? v.value : v;
-        });
-        box.appendChild(h('p.ledger-total', null, totalsLine(flat)));
-      }
+      if (totals) box.appendChild(h('p.ledger-total', null, totalsLine(totals)));
+      box.appendChild(partialLine(box));
     });
   };
 
@@ -421,6 +455,12 @@ window.PasekaViews = (function () {
     return null;
   }
 
+  // Whether the plugin names `metric` among the sums that lack some of their parts (a row's `partial`, the answer's
+  // `sums_partial`).
+  function isPartial(keys, metric) {
+    return Array.isArray(keys) && keys.indexOf(metric) >= 0;
+  }
+
   // The words of a goal `{min?, max?}` as the stat says them: a range, a minimum or a maximum.
   function goalWords(goal) {
     const min = goal && goal.min !== null && goal.min !== undefined ? num(goal.min) : null;
@@ -461,7 +501,7 @@ window.PasekaViews = (function () {
             notes.push(t('matrix_avg_goal', { g: goalWords(goal), n: goal.days === undefined ? '' : goal.days }));
           }
           if (notes.length) attrs.title = notes.join(' · ');
-          return h('td', attrs, valueNode(cellValue(line, m)));
+          return h('td', attrs, valueNode(cellValue(line, m), '', isPartial(result[key + '_partial'], m)));
         })));
     });
     return foot;
@@ -508,12 +548,15 @@ window.PasekaViews = (function () {
       const main = mainColumns(comp, all, days, result);
       const holdsToday = days.some(function (row) { return row.day === ctx.today; });
       const wrap = h('div.table-wrap');
+      const partial = h('div');
       const draw = function (metrics) {
         clear(wrap);
+        clear(partial);
         wrap.appendChild(matrixTable(ctx, result, days, metrics, holdsToday));
+        partial.appendChild(partialLine(wrap));
       };
       draw(main);
-      box.appendChild(wrap);
+      append(box, [wrap, partial]);
       if (main.length < all.length) {
         const more = h('button.linkish.fold.matrix-more', { type: 'button', 'aria-expanded': 'false', text: t('matrix_more') });
         more.addEventListener('click', function () {
@@ -542,7 +585,7 @@ window.PasekaViews = (function () {
         : dayLabel(row.day, true);
       body.appendChild(h('tr', { class: (today ? 'is-today' : '') + (picked ? ' is-picked' : '') },
         h('th', { scope: 'row' }, label, today ? h('span.today-mark', { text: ' ' + t('today_mark') }) : null),
-        metrics.map(function (m) { return h('td', goalCell(row.states, m, today), valueNode(cellValue(row, m))); })));
+        metrics.map(function (m) { return h('td', goalCell(row.states, m, today), valueNode(cellValue(row, m), '', isPartial(row.partial, m))); })));
     });
     const foot = matrixFoot(result, metrics, holdsToday);
     return h('table.matrix', null, h('thead', null, head), body, foot);

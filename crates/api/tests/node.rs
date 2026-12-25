@@ -131,6 +131,13 @@ fn a_tab_is_the_days_summary_records_and_week_with_brief_tables() {
     node("tab_order_node.mjs");
 }
 
+/// Nutrition from the package's real web view: the day, the week and an opened meal with its items show all nine values,
+/// the day each with its goal; an unknown value is a dash, a known zero 0, and a sum that lacks a part says so.
+#[test]
+fn nutrition_shows_all_nine_values_of_the_day_the_week_and_a_meal() {
+    node("nutrition_node.mjs");
+}
+
 /// The page of a card of the agents' board: a head's action of another day than the one the card was made on names its
 /// day, so it never reads as earlier than the card's "created".
 #[test]
