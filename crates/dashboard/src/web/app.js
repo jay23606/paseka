@@ -1746,7 +1746,7 @@
       : api('GET', viewPath(name)).then(function (spec) { state.views[viewKey] = spec; return spec; });
     view.then(function (spec) {
       const today = logicalToday();
-      // A link from the calendar's day page names its day: `#/tab/<plugin>?day=YYYY-MM-DD`.
+      // A link from the calendar names its day: `#/tab/<plugin>?day=YYYY-MM-DD`.
       const asked = routeQuery().day;
       if (!state.day && C.isDay(asked) && asked <= today) state.day = asked;
       if (!state.day) state.day = today;
@@ -3021,7 +3021,8 @@
   window.addEventListener('hashchange', function () {
     const parts = route();
     if (parts[0] === 'login') { render(); return; }
-    if (parts[0] !== 'tab') state.day = null;
+    // A link that names its day wins over the day chosen before it; `renderTab` reads it once, so the day bar moves on from it.
+    if (parts[0] !== 'tab' || routeQuery().day) state.day = null;
     prefetchPage(parts);
     // Today, the goals, a person's card, the calendar and a day page read the logical today, which the shell's settings give.
     if (!parts.length || parts[0] === 'functions' || parts[0] === 'tab' || parts[0] === '' || parts[0] === 'goals' || (parts[0] === 'people' && parts[1]) || parts[0] === 'calendar' || parts[0] === 'day' || (parts[0] === 'settings' && (parts[1] === 'plugins' || parts[1] === 'connectors'))) {
