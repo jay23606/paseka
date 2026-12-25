@@ -3842,6 +3842,11 @@ fn merge_answer(ids: std::ops::Range<usize>, decision: &str) -> String {
     json!({"items": items}).to_string()
 }
 
+/// The answers of the calls that ask about each of the pairs `ids` alone, all `same`.
+fn confirmations(ids: std::ops::Range<usize>) -> impl Iterator<Item = Answer> {
+    ids.map(|id| turn(&merge_answer(id..id + 1, "same"), 100, 10))
+}
+
 /// The `pair` lines of each model call's prompt.
 fn pairs_per_call(gateway: &FakeGateway) -> Vec<usize> {
     gateway
@@ -3863,16 +3868,18 @@ fn pairs_per_call(gateway: &FakeGateway) -> Vec<usize> {
 fn stage_e_sends_pairs_in_calls_of_the_batch_and_hands_every_verdict_to_merge_done() {
     let batch = night::merge_judge::MERGE_BATCH;
     let rig = Rig::new(
-        vec![
-            turn(&merge_answer(0..batch, "same"), 1_200, 90),
-            turn(&merge_answer(batch..batch + 2, "different"), 300, 40),
-        ],
+        std::iter::once(turn(&merge_answer(0..batch, "same"), 1_200, 90))
+            .chain(confirmations(0..batch))
+            .chain([turn(&merge_answer(batch..batch + 2, "different"), 300, 40)])
+            .collect(),
         Vec::new(),
     );
     pairs(&rig.state, batch + 2);
     let (stop, totals, path) = rig.run(&rig.settings(), &[Stage::Merge], None);
     assert_eq!(stop, Stop::Done);
-    assert_eq!(pairs_per_call(&rig.gateway), [batch, 2]);
+    let mut calls = vec![1; batch + 2];
+    (calls[0], calls[batch + 1]) = (batch, 2);
+    assert_eq!(pairs_per_call(&rig.gateway), calls);
     let turn: Value = serde_json::from_slice(&rig.gateway.requests()[0].body).unwrap();
     assert_eq!(turn["system"], night::merge_judge::MERGE_SYSTEM);
     let targets: Vec<String> = rig.garden.requests().iter().map(Request::target).collect();
@@ -3924,7 +3931,10 @@ fn stage_e_sends_pairs_in_calls_of_the_batch_and_hands_every_verdict_to_merge_do
         })
         .collect();
     assert_eq!(counts, [(10, 10, 0), (2, 0, 2)]);
-    assert_eq!(merges[0]["tokens_in"], 1_200);
+    assert_eq!(
+        (&merges[0]["tokens_in"], &merges[0]["asked_again"]),
+        (&json!(2_200), &json!(10))
+    );
     let total = lines.iter().find(|l| l["type"] == "total").unwrap();
     assert_eq!(
         (
@@ -3941,9 +3951,62 @@ fn stage_e_sends_pairs_in_calls_of_the_batch_and_hands_every_verdict_to_merge_do
     );
 }
 
+/// A pair judged `same` beside others merges only when a call about it alone says so: the first
+/// pair is confirmed, the second is not, and the third, whose own calls decide nothing, waits.
+#[test]
+fn stage_e_merges_a_pair_only_when_a_call_about_it_alone_agrees() {
+    let rig = Rig::new(
+        vec![
+            turn(&merge_answer(0..3, "same"), 500, 50),
+            turn(&merge_answer(0..1, "same"), 100, 10),
+            turn(&merge_answer(1..2, "different"), 100, 10),
+            turn("no json", 100, 10),
+            turn("no json", 100, 10),
+        ],
+        Vec::new(),
+    );
+    pairs(&rig.state, 3);
+    let (stop, totals, path) = rig.run(&rig.settings(), &[Stage::Merge], None);
+    assert_eq!(stop, Stop::Done);
+    assert_eq!(pairs_per_call(&rig.gateway), [3, 1, 1, 1, 1]);
+    let state = rig.state.lock().unwrap();
+    let sent: Vec<(&str, c7::MergeDecision)> = state.merges[0]
+        .items
+        .iter()
+        .map(|item| (item.a.as_str(), item.decision))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("pa0", c7::MergeDecision::Same),
+            ("pa1", c7::MergeDecision::Different),
+        ]
+    );
+    assert_eq!(state.pairs.len(), 1, "the undecided pair waits");
+    assert_eq!((totals.merged_entities, totals.merge_judged), (1, 2));
+    let lines = report(path.as_ref().unwrap());
+    let merge = lines.iter().find(|l| l["type"] == "merge").unwrap();
+    let field = |key: &str| merge[key].as_u64().unwrap();
+    assert_eq!(
+        [
+            field("asked_again"),
+            field("unconfirmed"),
+            field("merged"),
+            field("recorded"),
+            field("dropped"),
+        ],
+        [3, 1, 1, 1, 1]
+    );
+}
+
 #[test]
 fn stage_e_counts_each_outcome_of_the_garden() {
-    let rig = Rig::new(vec![turn(&merge_answer(0..4, "same"), 500, 50)], Vec::new());
+    let rig = Rig::new(
+        std::iter::once(turn(&merge_answer(0..4, "same"), 500, 50))
+            .chain(confirmations(0..4))
+            .collect(),
+        Vec::new(),
+    );
     pairs(&rig.state, 4);
     rig.state
         .lock()
@@ -4006,7 +4069,7 @@ fn stage_e_has_a_budget_apart_from_stage_d() {
     let rig = Rig::new(
         vec![
             turn(&judge_answer(), 20_000, 90),
-            turn(&merge_answer(0..2, "same"), 500, 50),
+            turn(&merge_answer(0..2, "different"), 500, 50),
         ],
         Vec::new(),
     );
@@ -4025,7 +4088,7 @@ fn stage_e_has_a_budget_apart_from_stage_d() {
     let rig = Rig::new(
         vec![
             turn(&judge_answer(), 1_200, 90),
-            turn(&merge_answer(0..batch, "same"), 20_000, 90),
+            turn(&merge_answer(0..batch, "different"), 20_000, 90),
         ],
         Vec::new(),
     );
@@ -4085,7 +4148,10 @@ fn a_merge_take_answer_over_the_body_limit_ends_stage_e_with_a_line_and_not_the_
 
 #[test]
 fn a_reconcile_take_answer_over_the_body_limit_ends_stage_d_and_stage_e_runs() {
-    let rig = Rig::new(vec![turn(&merge_answer(0..2, "same"), 500, 50)], Vec::new());
+    let rig = Rig::new(
+        vec![turn(&merge_answer(0..2, "different"), 500, 50)],
+        Vec::new(),
+    );
     three_hinted(&rig);
     pairs(&rig.state, 2);
     rig.state.lock().unwrap().over_limit.push("reconcile_take");
@@ -4134,7 +4200,7 @@ fn stage_e_labels_its_verdicts_with_the_route_when_its_replies_name_no_model() {
     let rig = Rig::new(
         vec![
             turn(&judge_answer(), 1_200, 90),
-            unrouted_turn(&merge_answer(0..2, "same")),
+            unrouted_turn(&merge_answer(0..2, "different")),
         ],
         Vec::new(),
     );
@@ -4181,10 +4247,10 @@ fn pass_report(path: &Path) -> (Vec<Value>, Value) {
 fn a_merge_pass_dry_run_judges_every_pair_and_sends_no_merge_done() {
     let batch = night::merge_judge::MERGE_BATCH;
     let rig = Rig::new(
-        vec![
-            turn(&merge_answer(0..batch, "same"), 1_200, 90),
-            turn(&merge_answer(batch..batch + 1, "different"), 300, 40),
-        ],
+        std::iter::once(turn(&merge_answer(0..batch, "same"), 1_200, 90))
+            .chain(confirmations(0..batch))
+            .chain([turn(&merge_answer(batch..batch + 1, "different"), 300, 40)])
+            .collect(),
         Vec::new(),
     );
     pairs(&rig.state, batch + 2);
@@ -4192,7 +4258,9 @@ fn a_merge_pass_dry_run_judges_every_pair_and_sends_no_merge_done() {
     let (result, printed) = rig.pass(&rig.settings(), &out, false);
     let (stop, totals) = result.unwrap();
     assert_eq!(stop, Stop::Done);
-    assert_eq!(pairs_per_call(&rig.gateway), [batch, 2]);
+    let mut calls = vec![1; batch + 2];
+    (calls[0], calls[batch + 1]) = (batch, 2);
+    assert_eq!(pairs_per_call(&rig.gateway), calls);
     let targets: Vec<String> = rig.garden.requests().iter().map(Request::target).collect();
     assert!(
         targets.iter().all(|t| t == "POST /v1/merge_take"),
@@ -4248,7 +4316,12 @@ fn a_merge_pass_dry_run_judges_every_pair_and_sends_no_merge_done() {
 
 #[test]
 fn a_merge_pass_with_apply_hands_the_verdicts_to_merge_done_and_reports_the_outcomes() {
-    let rig = Rig::new(vec![turn(&merge_answer(0..4, "same"), 500, 50)], Vec::new());
+    let rig = Rig::new(
+        std::iter::once(turn(&merge_answer(0..4, "same"), 500, 50))
+            .chain(confirmations(0..4))
+            .collect(),
+        Vec::new(),
+    );
     pairs(&rig.state, 4);
     rig.state
         .lock()
@@ -4309,7 +4382,7 @@ fn a_merge_pass_refuses_an_existing_report_and_sends_nothing() {
 fn a_merge_pass_ends_with_spend_limit_when_its_budget_is_spent() {
     let batch = night::merge_judge::MERGE_BATCH;
     let rig = Rig::new(
-        vec![turn(&merge_answer(0..batch, "same"), 20_000, 90)],
+        vec![turn(&merge_answer(0..batch, "different"), 20_000, 90)],
         Vec::new(),
     );
     pairs(&rig.state, batch + 2);
@@ -4463,7 +4536,10 @@ fn a_rejection_other_than_busy_and_a_busy_merge_done_end_the_run_at_once() {
         (1, 0)
     );
 
-    let rig = Rig::new(vec![turn(&merge_answer(0..2, "same"), 500, 50)], Vec::new());
+    let rig = Rig::new(
+        vec![turn(&merge_answer(0..2, "different"), 500, 50)],
+        Vec::new(),
+    );
     pairs(&rig.state, 2);
     rig.garden.answer_once("POST /v1/merge_done", busy());
     let (stop, totals, _) = rig.run(&rig.settings(), &[Stage::Merge], None);

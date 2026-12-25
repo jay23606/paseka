@@ -446,8 +446,10 @@ precision is not noise.
 
 Stage e runs after stage d. It takes from the garden the pairs of entities of one kind that may
 be one (`merge_take`, 100 pairs per take), asks the "same entity?" judge in calls of 10 pairs
-(fewer when the prompt would pass `night.max_prompt_tokens`), and hands every verdict with its
-one-line reason to `merge_done`. The garden merges a pair judged `same` into the entity with more
+(fewer when the prompt would pass `night.max_prompt_tokens`), asks again about each pair judged
+`same` beside others in a call of its own, since the judge may give a pair its neighbour's verdict,
+and hands every verdict with its one-line reason to `merge_done`; what the pair's own call says
+counts, and a pair it leaves undecided waits for the next night. The garden merges a pair judged `same` into the entity with more
 current facts; when current facts of one attribute keep the pair apart, it first settles them by
 the rank order of stage d's supersede rule and tries once more. `different` and `unsure` are only
 recorded. Every verdict handed over is recorded, so the garden never offers that pair again.
@@ -464,8 +466,9 @@ run after stage a or c met their limit. A run with `--stage e` merges only.
 The run report has one `merge` line per call with counts only, no names, ids or reasons:
 `pairs`, the garden's outcomes `merged`, `refused` (judged `same` but still not mergeable),
 `recorded` and `stale` (an entity of the pair was merged away), `dropped` (pairs left
-undecided), `superseded` (facts retracted so that a pair could merge), `attempts`, `tokens_in`,
-`tokens_out` and `usd`; a call malformed twice reads `outcome` `left` with `why`. The totals add
+undecided), `superseded` (facts retracted so that a pair could merge), `asked_again` (calls about
+one pair judged `same`), `unconfirmed` (those that did not say `same`), `attempts`, and
+`tokens_in`, `tokens_out` and `usd` of all these calls; a call malformed twice reads `outcome` `left` with `why`. The totals add
 `merge_judged`, `merged_entities`, `merge_refused`, `merge_failures`, `merge_dropped` and
 `merge_usd`, and `merge_timeouts` counts the merge judge's calls that timed out.
 
