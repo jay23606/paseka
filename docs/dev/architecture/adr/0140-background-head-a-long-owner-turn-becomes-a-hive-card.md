@@ -338,7 +338,9 @@ an id of the core prompt store (ADR-0138), not a contract.
 - The head asks on its card through the hive's typed tools, while it runs or as its round's last
   report (`RESULT: needs-owner` with the question). The card then waits for the owner in the hive's
   existing owner wait, the `blocked` state a `disputed` card waits in, with no wait state of its
-  own: the board shows it in column `waiting` with the status "waiting for the owner's answer".
+  own: the board shows it in column `waiting` with the status "waiting for the owner's answer". While
+  the head that asked still runs, the board keeps the card in progress with the question on it
+  (amendment of 2026-12-25): working and asking are two facts that do not exclude each other.
 - The question reaches the owner through the active head only: the hive publishes it to the owner
   inbox by the existing card path, the active head receives it when the session is free and asks the
   owner, and no head of the hive writes to the chat itself.

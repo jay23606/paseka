@@ -306,7 +306,9 @@ moves here, as the section Agents (ADR-0187).
   (`*_local`), so the client converts no epoch (section 4).
 - The client draws them as three columns with the sums of the daemon's counts: in progress (`working`,
   `check`), waiting (`waiting`, `queue` and any key it does not know) and done lately (`done`). Among the
-  waiting, the cards of cause `owner` come first and are marked, those of `queue` last. The done ones begin
+  waiting, the cards of cause `owner` come first and are marked, those of `queue` last. A card that asks the
+  owner while its head works (`owner_question`) stays in progress with its own mark and the question, and the
+  page's head counts the questions of both columns once (amendment of 2026-12-25). The done ones begin
   with Home's `done`, since the hive's own cards may push the owner's out of the newest 40. Home's `next` is
   under the columns, folded at first. The page shows the snapshot's age and asks again every 30 s while it
   is in view; a refused board and a refused `/api/home` each say so and leave the other.

@@ -152,6 +152,8 @@ def print_inspect(s, tz):
     if q.get('slots'):
         where += f"  slots {q['slots']['used']}/{q['slots']['limit_for_this_card']}"
     print(f"  board: {where}")
+    if s['owner_question']:
+        print(f"  asks the owner{', while its head works' if s['working'] else ''}: {s['owner_question']['question']}")
     if c['result']:
         print(f"  result: {c['result'].splitlines()[0][:240]}")
     if q.get('budget_wait'):
@@ -617,7 +619,7 @@ def main(argv=None):
                 elif e['finished_at'] is not None:
                     detail = f"{e['state']} {ts(e['finished_at'], tz)}"
                 else:
-                    detail = e['state']
+                    detail = 'working, asks the owner' if e['owner_question'] else e['state']
                 print(f"  {e['id']}  {detail}  {e['title']}")
         return 0
 
@@ -630,6 +632,8 @@ def main(argv=None):
             print(json.dumps(card, ensure_ascii=False, default=str, indent=1))
             return 0
         print(f"{card['id']} [{card['state']}] {card['title']}\n  goal: {card['goal']}\n  acceptance: {card['acceptance']}")
+        if card['owner_question']:
+            print(f"  asks the owner{', while its head works' if card['working'] else ''}: {card['owner_question']['question']}")
         print(f"  step {card['step']} · review {'on' if card['review'] else 'off'} · round {card['round']} · by {card['created_by']} · source {card['source']}")
         print(f"  workdir: {card['workdir'] or '—'}  result: {card['result'] or '—'}")
         print(f"  assignee: {card['assignee'] or '—'} · on unavailable: {card['on_unavailable']} · not before: {ts(card['not_before'], tz)}")
