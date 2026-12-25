@@ -2648,7 +2648,7 @@
         note.textContent = t('mod_saving');
         api('PUT', '/api/models/chat', { route: select.value }).then(function (now) {
           note.textContent = t('mod_saved_chat', { m: label(now.current) });
-          window.setTimeout(redraw, 1200);
+          window.setTimeout(function () { if (modelsShown()) redraw(); }, 1200);
         }, function (err) {
           save.disabled = false;
           note.textContent = err.code === 'read_only' ? t('mod_read_only')
@@ -2690,6 +2690,8 @@
       windows.length ? h('div.wins', null, windows) : null);
   }
 
+  function modelsShown() { return route()[0] === 'settings' && route()[1] === 'models'; }
+
   function renderModels() {
     const main = settingsPage('models', 'models', t('mod_lead'));
     const models = block(t('mod_models'), '.blk-models');
@@ -2697,7 +2699,7 @@
     models.appendChild(h('p.muted', { text: t('loading') }));
     main.appendChild(h('div.cols', null, models, logins));
     api('GET', '/api/models').then(function (page_) {
-      if (route()[0] !== 'settings' || route()[1] !== 'models') return;
+      if (!modelsShown()) return;
       V.clear(models);
       models.appendChild(h('h2.h2', { text: t('mod_models') }));
       const chat = page_.chat;

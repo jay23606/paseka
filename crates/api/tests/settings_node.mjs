@@ -3,7 +3,7 @@
 // usage: node settings_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient, plugin, runTests, withAttr } from './dom.mjs';
+import { held, openClient, plugin, refusal, runTests, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const PLUGINS = [plugin('alpha'), plugin('watch', { class: 'connector', tabs: ['settings'] })];
@@ -135,6 +135,27 @@ const tests = {
       select.dispatch('change');
       await p.press('Save');
     }), [['PUT', '/api/models/chat', { route: 'two' }]]);
+  },
+
+  async 'Models: the page left before the switch is answered is not drawn again over the new one'() {
+    const put = held();
+    const c = await openClient(process.argv[2], '#/settings/models', function (method, target) {
+      if (method === 'PUT') return put.answer;
+      return { body: structuredClone(ANSWERS[target]) };
+    });
+    const select = c.main.querySelector('select');
+    select.value = 'two';
+    select.dispatch('change');
+    await c.pressIn(c.main, 'Save');
+    await c.go('#/settings');
+    c.window.document.getElementById('quiet-start').value = '21:30';
+    put.release({ body: { current: 'two' } });
+    await c.settle();
+    await c.pass(1200);
+    const field = c.window.document.getElementById('quiet-start');
+    assert.ok(field, 'Settings stay on the page');
+    assert.equal(field.value, '21:30');
+    assert.equal(c.targets('/api/models').filter(function (x) { return x === '/api/models'; }).length, 1);
   },
 
   async 'a prompt: a new text, the factory text, an earlier version and both answers to a proposal'() {
