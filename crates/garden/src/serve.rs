@@ -712,6 +712,7 @@ enum Method {
     Merge(MergeMethod),
     People(PeopleMethod),
     Summary(SummaryMethod),
+    Card(CardMethod),
     Places(PlacesMethod),
 }
 
@@ -751,6 +752,15 @@ enum PeopleMethod {
 enum SummaryMethod {
     Take,
     Done,
+}
+
+/// A C7 method of the check of whole cards (ADR-0202).
+#[derive(Clone, Copy, Debug)]
+enum CardMethod {
+    Take,
+    Done,
+    Question,
+    Answer,
 }
 
 /// A C7 method of the places bed.
@@ -795,6 +805,10 @@ impl Method {
             "split_undo" => Self::Merge(MergeMethod::SplitUndo),
             "summary_take" => Self::Summary(SummaryMethod::Take),
             "summary_done" => Self::Summary(SummaryMethod::Done),
+            "card_take" => Self::Card(CardMethod::Take),
+            "card_done" => Self::Card(CardMethod::Done),
+            "card_question" => Self::Card(CardMethod::Question),
+            "card_answer" => Self::Card(CardMethod::Answer),
             "places_search" => Self::Places(PlacesMethod::Search),
             "places_write" => Self::Places(PlacesMethod::Write),
             "places_verdict" => Self::Places(PlacesMethod::Verdict),
@@ -970,6 +984,7 @@ impl<C: Clock> Server<C> {
             Method::Merge(m) => return self.merge(m, body, now),
             Method::People(m) => people(g, m, body, now)?,
             Method::Summary(m) => summaries(g, m, body, now)?,
+            Method::Card(m) => cards(g, m, body, now)?,
             Method::Places(m) => places(g, m, body, now)?,
             Method::Dated => {
                 let req: c7::DatedRequest = serde_json::from_slice(body).map_err(invalid)?;
@@ -1345,6 +1360,34 @@ fn summaries(
         SummaryMethod::Done => {
             let req: c7::SummaryDoneRequest = serde_json::from_slice(body).map_err(invalid)?;
             serde_json::to_vec(&g.garden_summary_done(&req, now).map_err(|e| failure(&e))?)
+        }
+    })
+}
+
+/// Runs `method` of the check of whole cards on `g` at `now`; `Err` is a C7 `Error` reply.
+fn cards(
+    g: &mut Garden,
+    method: CardMethod,
+    body: &[u8],
+    now: UnixTime,
+) -> Result<serde_json::Result<Vec<u8>>, Reply> {
+    let invalid = |_| error(ErrorCode::InvalidRequest, "body is not the method input");
+    Ok(match method {
+        CardMethod::Take => {
+            let req: c7::CardTakeRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_card_take(&req, now).map_err(|e| failure(&e))?)
+        }
+        CardMethod::Done => {
+            let req: c7::CardDoneRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_card_done(&req, now).map_err(|e| failure(&e))?)
+        }
+        CardMethod::Question => {
+            let _: c7::CardQuestionRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_card_question().map_err(|e| failure(&e))?)
+        }
+        CardMethod::Answer => {
+            let req: c7::CardAnswerRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_card_answer(&req, now).map_err(|e| failure(&e))?)
         }
     })
 }

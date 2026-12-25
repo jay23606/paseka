@@ -398,6 +398,7 @@ fn parse_night(args: &[OsString]) -> Option<Command> {
             night::Stage::History,
             night::Stage::Judge,
             night::Stage::Merge,
+            night::Stage::Cards,
             night::Stage::PersonSummaries,
             night::Stage::DaySummary,
         ]
@@ -2141,6 +2142,7 @@ mod tests {
                 night::Stage::History,
                 night::Stage::Judge,
                 night::Stage::Merge,
+                night::Stage::Cards,
                 night::Stage::PersonSummaries,
                 night::Stage::DaySummary,
             ]
@@ -2148,6 +2150,7 @@ mod tests {
         assert_eq!(stages(&["--stage", "e"]), [night::Stage::Merge]);
         assert_eq!(stages(&["--stage", "f"]), [night::Stage::DaySummary]);
         assert_eq!(stages(&["--stage", "g"]), [night::Stage::PersonSummaries]);
+        assert_eq!(stages(&["--stage", "h"]), [night::Stage::Cards]);
         assert_eq!(
             stages(&["--dry-run", "--stage", "d,e"]),
             [night::Stage::Judge, night::Stage::Merge]

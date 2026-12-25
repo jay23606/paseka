@@ -47,7 +47,7 @@ type Due = (Reverse<(bool, bool, usize)>, EntityId, String);
 
 /// A fact over alias `f` that a summary may rest on at `?1` = `?2`, but for the label of its
 /// attribute, which [`grounds`] checks.
-fn usable() -> String {
+pub(crate) fn usable() -> String {
     format!("f.sensitivity <> 'secret' AND {HOLDS} AND {JUDGED} AND NOT {FORGOTTEN}")
 }
 

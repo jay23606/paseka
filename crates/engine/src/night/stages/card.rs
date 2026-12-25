@@ -1,0 +1,373 @@
+//! Stage h: the check of whole cards of people (ADR-0202). It takes one person's card at a time
+//! from `card_take`, asks the model what on it does not fit together, checks every finding but a
+//! duplicate against the lines of the sources and hands what is left to `card_done`. It proposes
+//! no fact and merges no people.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+
+use super::{Estimate, Extracted, Fail, Night, Repeat, Spender, Stage, Stop, queue};
+use crate::night::MAX_CARD_PROMPT_TOKENS;
+use crate::night::card_check::{
+    self, CARD_PROMPT_VERSION, CARD_SYSTEM, Evidence, Found, Shown, VERIFY_BATCH, VERIFY_SYSTEM,
+};
+use crate::night::client::{Archive, Garden};
+use crate::night::judge::{cut, date};
+use crate::night::spend::estimate_tokens;
+use crate::wire::c7::{
+    CardDoneRequest, CardFact, CardOutcome, CardRelation, CardTakeRequest, PersonCard,
+    ReconcileApplied,
+};
+use crate::wire::c10::ReadRequest;
+
+/// Facts not read before that one `card_take` offers at most.
+const WINDOW: u64 = 150;
+/// Bytes of a source read at once.
+const PAGE_BYTES: u64 = 256 * 1024;
+/// Pages of a source read at most; the lines of a longer one count as unread.
+const MAX_PAGES: u64 = 40;
+/// Lines of a source shown before and after the one that said a fact.
+const AROUND: usize = 6;
+/// Characters of a shown line at most.
+const LINE_CHARS: usize = 400;
+
+/// Stage h's counts of a run.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cards {
+    /// Windows of cards checked.
+    pub checked: u64,
+    /// Facts read for the first time.
+    pub facts: u64,
+    /// Findings the sources refuted.
+    pub refuted: u64,
+    /// Duplicates merged.
+    pub merged: u64,
+    /// Facts sent to history.
+    pub superseded: u64,
+    /// Pairs marked as contradicting each other.
+    pub disputed: u64,
+    /// Findings kept as a question, those of the pairs marked among them.
+    pub questions: u64,
+    /// Windows left for the next night for want of a readable answer or of room in the prompt.
+    pub left: u64,
+    /// Model calls.
+    pub calls: u64,
+    /// USD spent, part of the run's `usd`.
+    pub usd: f64,
+}
+
+impl Cards {
+    /// The stage's segment of the summary line, from `; ` on.
+    #[must_use]
+    pub fn segment(&self) -> String {
+        format!(
+            "; cards checked {} facts {} refuted {} merged {} superseded {} disputed {} questions {} left {} calls {} usd {:.4}",
+            self.checked,
+            self.facts,
+            self.refuted,
+            self.merged,
+            self.superseded,
+            self.disputed,
+            self.questions,
+            self.left,
+            self.calls,
+            self.usd
+        )
+    }
+
+    /// The `cards` of the report's `total` line.
+    #[must_use]
+    pub fn json(&self) -> Value {
+        json!({"checked": self.checked, "facts": self.facts, "refuted": self.refuted,
+            "merged": self.merged, "superseded": self.superseded, "disputed": self.disputed,
+            "questions": self.questions, "left": self.left, "calls": self.calls, "usd": self.usd})
+    }
+
+    /// Counts what `card_done` did.
+    fn count(&mut self, outcomes: &[CardOutcome]) {
+        for outcome in outcomes {
+            match outcome.applied {
+                ReconcileApplied::Merged => self.merged += 1,
+                ReconcileApplied::Superseded => self.superseded += 1,
+                ReconcileApplied::Contradiction => self.disputed += 1,
+                ReconcileApplied::NotApplied | ReconcileApplied::Stale => {}
+            }
+            self.questions += u64::from(outcome.question_id.is_some());
+        }
+    }
+}
+
+/// A line of a source with its time.
+type Line = (Option<f64>, String);
+
+/// Up to [`AROUND`] lines on each side of the first of `lines` said nearest to `at`, each with its
+/// date.
+fn around(lines: &[Line], at: f64) -> Vec<String> {
+    let apart = |line: &Line| line.0.map_or(f64::INFINITY, |t| (t - at).abs());
+    let nearest = lines
+        .iter()
+        .enumerate()
+        .min_by(|a, b| apart(a.1).total_cmp(&apart(b.1)))
+        .map_or(0, |(i, _)| i);
+    lines[nearest.saturating_sub(AROUND)..lines.len().min(nearest + AROUND + 1)]
+        .iter()
+        .map(|(at, line)| {
+            let day = at.map(date).unwrap_or_default();
+            format!("{day} {}", cut(line, LINE_CHARS)).trim().to_owned()
+        })
+        .collect()
+}
+
+/// What a window of a card came to.
+enum Checked {
+    /// The stage's money does not cover the next call.
+    Over,
+    /// No readable answer; the window waits for the next night.
+    Left(&'static str),
+    /// Its findings that stand.
+    Done(Vec<crate::wire::c7::CardFinding>),
+}
+
+impl Night<'_> {
+    /// Stage h over every card with facts not read before, a window per person in turn, until its
+    /// money ends.
+    pub(super) fn cards(&mut self) -> Result<Stop, Fail> {
+        let (garden, archive) = (self.garden()?, self.archive()?);
+        // Answers longer than expected may take stages a and c over their part of the budget.
+        let over = (self.budget.spent - self.budget.limit).max(0.0);
+        let taken = over.min(self.card_budget.limit);
+        self.card_budget.limit -= taken;
+        self.budget.limit += taken;
+        self.totals.cards = Some(Cards::default());
+        self.spender = Spender::Card;
+        self.judge_model = None;
+        let stop = self.card_walk(&garden, &archive);
+        self.spender = Spender::Extraction;
+        stop
+    }
+
+    fn card_walk(&mut self, garden: &Garden, archive: &Archive) -> Result<Stop, Fail> {
+        let mut left: Vec<String> = Vec::new();
+        let mut turn: Vec<String> = Vec::new();
+        loop {
+            let skip = left.iter().chain(&turn).cloned().collect();
+            let Some(card) = self.next_card(garden, skip)? else {
+                if turn.is_empty() {
+                    return Ok(Stop::Done);
+                }
+                turn.clear();
+                continue;
+            };
+            let today = self.today();
+            let Some(shown) = Shown::new(&today, &card, self.card_prompt_budget()) else {
+                self.leave_card("no new fact fits the prompt")?;
+                left.push(card.entity);
+                continue;
+            };
+            let findings = match self.check_card(archive, &card, &shown)? {
+                Checked::Over => return Ok(Stop::SpendLimit),
+                Checked::Left(why) => {
+                    self.leave_card(why)?;
+                    left.push(card.entity);
+                    continue;
+                }
+                Checked::Done(findings) => findings,
+            };
+            let request = CardDoneRequest {
+                entity: card.entity.clone(),
+                judge: self.judge_label(CARD_PROMPT_VERSION),
+                checked: shown.read(),
+                findings,
+            };
+            // A repeat finds the pairs settled and the questions asked.
+            let outcomes = self
+                .send(Repeat::Always, || garden.card_done(&request))?
+                .outcomes;
+            let counts = self.totals.cards.get_or_insert_default();
+            counts.checked += 1;
+            counts.facts += request.checked.len() as u64;
+            counts.count(&outcomes);
+            let applied: Vec<&str> = outcomes.iter().map(|o| o.applied.as_str()).collect();
+            self.line(
+                &json!({"type": "card", "outcome": "done", "facts": request.checked.len(),
+                "applied": applied}),
+            )?;
+            turn.push(card.entity);
+        }
+    }
+
+    /// The next card of anyone but `skip`.
+    fn next_card(
+        &mut self,
+        garden: &Garden,
+        skip: Vec<String>,
+    ) -> Result<Option<PersonCard>, Fail> {
+        let request = CardTakeRequest {
+            min_facts: self.settings.summary_min_facts as u64,
+            limit: Some(WINDOW),
+            skip: Some(skip),
+        };
+        Ok(self
+            .send(Repeat::Always, || garden.card_take(&request))?
+            .card)
+    }
+
+    /// Counts a window as left and writes the report line that says `why`.
+    fn leave_card(&mut self, why: &str) -> Result<(), Fail> {
+        self.totals.cards.get_or_insert_default().left += 1;
+        self.line(&json!({"type": "card", "outcome": "left", "why": why}))
+    }
+
+    /// Estimated prompt tokens of the lines of one card.
+    fn card_prompt_budget(&self) -> u64 {
+        self.settings
+            .max_prompt_tokens
+            .min(MAX_CARD_PROMPT_TOKENS)
+            .saturating_sub(estimate_tokens(CARD_SYSTEM))
+    }
+
+    /// Asks what on the card `shown` does not fit together and checks it against the sources.
+    fn check_card(
+        &mut self,
+        archive: &Archive,
+        card: &PersonCard,
+        shown: &Shown<'_>,
+    ) -> Result<Checked, Fail> {
+        let (answer, ..) = self.extract(CARD_SYSTEM, &shown.prompt, false, |text| {
+            card_check::parse(text, shown)
+        })?;
+        let found = match answer {
+            Extracted::OverBudget => return Ok(Checked::Over),
+            Extracted::Failed(why) => return Ok(Checked::Left(why)),
+            Extracted::Answer(found) => found,
+        };
+        let (plain, claims): (Vec<_>, Vec<_>) = found
+            .into_iter()
+            .partition(|f| f.relation == CardRelation::Duplicate);
+        let mut stand: Vec<Found<'_>> = Vec::new();
+        let mut sources = HashMap::new();
+        let mut asked = Vec::new();
+        for claim in claims {
+            let evidence = Evidence {
+                first: self.lines_at(archive, claim.fact, &mut sources)?,
+                second: match claim.other {
+                    Some(other) => self.lines_at(archive, other, &mut sources)?,
+                    None => Vec::new(),
+                },
+            };
+            asked.push((claim, evidence));
+        }
+        for batch in asked.chunks(VERIFY_BATCH) {
+            let prompt = card_check::render_verify(card, batch);
+            let (answer, ..) = self.extract(VERIFY_SYSTEM, &prompt, false, |text| {
+                card_check::parse_verify(text, batch.len())
+            })?;
+            let verdicts = match answer {
+                Extracted::OverBudget => return Ok(Checked::Over),
+                Extracted::Failed(why) => return Ok(Checked::Left(why)),
+                Extracted::Answer(verdicts) => verdicts,
+            };
+            for ((claim, _), (verdict, note)) in batch.iter().zip(verdicts) {
+                match card_check::settled(claim.clone(), verdict, note) {
+                    Some(found) => stand.push(found),
+                    None => self.totals.cards.get_or_insert_default().refuted += 1,
+                }
+            }
+        }
+        // Duplicates last: a fact another finding needs is still current for it.
+        stand.extend(plain);
+        Ok(Checked::Done(stand.iter().map(Found::wire).collect()))
+    }
+
+    /// The lines of the source of `fact` around the time it was said; none when its source is no
+    /// item of the archive or cannot be read.
+    fn lines_at(
+        &mut self,
+        archive: &Archive,
+        fact: &CardFact,
+        sources: &mut HashMap<String, Vec<Line>>,
+    ) -> Result<Vec<String>, Fail> {
+        let Some(id) = fact.fact.source_ref.strip_prefix("archive:") else {
+            return Ok(Vec::new());
+        };
+        if !sources.contains_key(id) {
+            let lines = self.source_lines(archive, id)?;
+            sources.insert(id.to_owned(), lines);
+        }
+        let lines = &sources[id];
+        Ok(if lines.is_empty() {
+            Vec::new()
+        } else {
+            around(lines, fact.said_at)
+        })
+    }
+
+    /// Every line of the archive item `id` with its time; none for an unknown item or one of more
+    /// than [`MAX_PAGES`].
+    fn source_lines(&mut self, archive: &Archive, id: &str) -> Result<Vec<Line>, Fail> {
+        let mut bytes = Vec::new();
+        loop {
+            let request = ReadRequest {
+                id: id.to_owned(),
+                offset: Some(bytes.len() as u64),
+                length: Some(PAGE_BYTES),
+            };
+            let answer = match self.send(Repeat::Always, || archive.read(&request)) {
+                Ok(answer) => answer,
+                Err(e) if e.contains("not_found") || e.contains("invalid") => {
+                    return Ok(Vec::new());
+                }
+                Err(e) => return Err(e),
+            };
+            let page = crate::tools::archive::decode(&answer.bytes_b64)
+                .ok_or("archive: bytes_b64 is not base64")?;
+            let ended = page.is_empty();
+            bytes.extend(page);
+            if ended || bytes.len() as u64 >= answer.len {
+                let entry = answer.entries.first();
+                let name = entry.map_or("", |e| e.external_id.as_str());
+                let text = String::from_utf8_lossy(&bytes);
+                return Ok(queue::dated_lines(&text, name, entry.and_then(|e| e.at)));
+            }
+            if answer.len > PAGE_BYTES * MAX_PAGES {
+                return Ok(Vec::new());
+            }
+        }
+    }
+
+    /// The first window of everyone due, read only, and the calls the check would make for them;
+    /// what the findings cost is not known before.
+    pub(super) fn dry_cards(&mut self) -> Result<Stop, Fail> {
+        let garden = self.garden()?;
+        let mut estimate = Estimate::default();
+        let mut seen = Vec::new();
+        while let Some(card) = self.next_card(&garden, seen.clone())? {
+            estimate.items += 1;
+            if let Some(shown) = Shown::new(&self.today(), &card, self.card_prompt_budget()) {
+                self.estimate_call(&mut estimate, CARD_SYSTEM, &shown.prompt);
+            }
+            seen.push(card.entity);
+        }
+        self.print(Stage::Cards, &estimate)?;
+        Ok(Stop::Done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fact_is_shown_the_lines_around_the_time_it_was_said() {
+        let lines: Vec<Line> = (0..40_i32)
+            .map(|n| (Some(f64::from(n) * 86_400.0), format!("Ada: line {n}")))
+            .collect();
+        let shown = around(&lines, 20.2 * 86_400.0);
+        assert_eq!(shown.len(), 2 * AROUND + 1);
+        assert_eq!(shown[AROUND], "1970-01-21 Ada: line 20");
+        assert_eq!(around(&lines, -5.0)[0], "1970-01-01 Ada: line 0");
+        let undated = [(None, "a note".to_owned())];
+        assert_eq!(around(&undated, 0.0), ["a note"]);
+    }
+}

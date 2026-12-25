@@ -6,6 +6,20 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C9 0.40.0
+- `[night]` gains the optional string `assistant_entity` (additive, ADR-0078 section 2): the id or
+  the name of the garden's entity that takes the rules of the assistant's own work, `Paseka
+  assistant` when absent. Fixture `root.night_full`.
+
+## C7 0.30.0
+- New methods `card_take`, `card_done`, `card_question` and `card_answer` (additive, ADR-0202): the night
+  reads a person's card as a whole, the garden applies what it found by the rules of `reconcile_done`, and
+  what stays unsettled about the owner and close people is asked one question at a time. New definitions
+  `CardTakeRequest`, `CardTakeResponse`, `PersonCard`, `CardFact`, `CardRelation`, `CardFinding`,
+  `CardDoneRequest`, `CardDoneResponse`, `CardOutcome`, `CardQuestionRequest`, `CardQuestionResponse`,
+  `CardQuestion`, `CardAnswerKind`, `CardAnswerRequest` and `CardAnswerResponse`; the descriptions of
+  `Error` name their refusals. No existing definition changes. Fixtures of the same names.
+
 ## C2 0.14.0
 - `CardStatus` (`hive_list`, `hive_show`) and `HiveInspectOutput` gain the optional `working`, whether a head of the
   card runs now, and `owner_question`, the question the card asks the owner (additive, ADR-0140 section 11): two

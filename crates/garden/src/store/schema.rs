@@ -12,11 +12,11 @@ pub(super) const MEMORY_BOUND: &str =
     "PRAGMA cache_size = -128; PRAGMA mmap_size = 0; PRAGMA temp_store = FILE;";
 
 /// `PRAGMA user_version` of the schema this code creates and reads: `SCHEMA`, `SCHEMA_18`,
-/// `SCHEMA_19`, `SCHEMA_20`, `SCHEMA_21`, `SCHEMA_22`, `SCHEMA_23`, `SCHEMA_24`, then `SCHEMA_25`.
-/// A store of [`ALPHA9_VERSION`], `MERGE_JOURNAL_VERSION`, `SOURCES_VERSION`, `JOURNAL_VERSION`,
-/// `LINKS_VERSION`, `MARKS_VERSION`, `SAID_AT_VERSION` or `SPLITS_VERSION` is upgraded to it at
+/// `SCHEMA_19`, `SCHEMA_20`, `SCHEMA_21`, `SCHEMA_22`, `SCHEMA_23`, `SCHEMA_24`, `SCHEMA_25`,
+/// then `SCHEMA_26`. A store of [`ALPHA9_VERSION`], `MERGE_JOURNAL_VERSION`, `SOURCES_VERSION`, `JOURNAL_VERSION`,
+/// `LINKS_VERSION`, `MARKS_VERSION`, `SAID_AT_VERSION`, `SPLITS_VERSION` or `SUMMARIES_VERSION` is upgraded to it at
 /// open; an older one is refused.
-pub const SCHEMA_VERSION: i64 = 25;
+pub const SCHEMA_VERSION: i64 = 26;
 
 /// `PRAGMA user_version` of the stores v0.1.0-alpha.9 writes, whose schema is `SCHEMA`.
 pub const ALPHA9_VERSION: i64 = 17;
@@ -48,6 +48,10 @@ const SAID_AT_VERSION: i64 = 23;
 /// `PRAGMA user_version` of the stores whose schema ends with `SCHEMA_24`, which added the
 /// journal of the splits.
 const SPLITS_VERSION: i64 = 24;
+
+/// `PRAGMA user_version` of the stores whose schema ends with `SCHEMA_25`, which added the
+/// summaries of people.
+const SUMMARIES_VERSION: i64 = 25;
 
 /// The schema of a store v0.1.0-alpha.9 made, byte for byte its `sqlite_master`, the columns
 /// its migrations added to a table included (after its column list, before its table
@@ -585,11 +589,38 @@ CREATE TABLE IF NOT EXISTS person_summaries (
 ) STRICT;
 ";
 
+/// What schema 26 adds: the facts the check of whole cards read and the questions it left for the
+/// owner, both empty after an upgrade.
+const SCHEMA_26: &str = r"
+CREATE TABLE IF NOT EXISTS card_checked (
+    fact TEXT PRIMARY KEY REFERENCES facts(id),
+    at INTEGER NOT NULL,
+    judge TEXT NOT NULL
+) STRICT;
+-- `other` is NULL only when the question is whom `fact` is about; `proposal` is the digest item of a
+-- disputed pair. A question also ends when that item closes or a fact is no longer current.
+CREATE TABLE IF NOT EXISTS card_question (
+    id INTEGER PRIMARY KEY,
+    entity TEXT NOT NULL REFERENCES entities(id),
+    fact TEXT NOT NULL REFERENCES facts(id),
+    other TEXT REFERENCES facts(id),
+    relation TEXT NOT NULL CHECK (relation IN ('contradiction', 'other_person')),
+    note TEXT NOT NULL,
+    proposal INTEGER REFERENCES edge_proposal(id),
+    asked_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    answer TEXT,
+    CHECK (closed_at IS NULL OR closed_at >= asked_at),
+    CHECK ((other IS NULL) = (relation = 'other_person')),
+    CHECK ((proposal IS NULL) = (relation = 'other_person'))
+) STRICT;
+";
+
 /// Creates [`SCHEMA`], [`SCHEMA_18`], [`SCHEMA_19`], [`SCHEMA_20`], [`SCHEMA_21`], [`SCHEMA_22`],
-/// [`SCHEMA_23`], [`SCHEMA_24`] and [`SCHEMA_25`] in an empty database (`user_version` 0) and adds
+/// [`SCHEMA_23`], [`SCHEMA_24`], [`SCHEMA_25`] and [`SCHEMA_26`] in an empty database (`user_version` 0) and adds
 /// the later ones to a store of [`ALPHA9_VERSION`], [`MERGE_JOURNAL_VERSION`], [`SOURCES_VERSION`],
-/// [`JOURNAL_VERSION`], [`LINKS_VERSION`], [`MARKS_VERSION`], [`SAID_AT_VERSION`] or
-/// [`SPLITS_VERSION`], each in one immediate transaction, so a failed change leaves the store as it
+/// [`JOURNAL_VERSION`], [`LINKS_VERSION`], [`MARKS_VERSION`], [`SAID_AT_VERSION`],
+/// [`SPLITS_VERSION`] or [`SUMMARIES_VERSION`], each in one immediate transaction, so a failed change leaves the store as it
 /// was; opens a store of [`SCHEMA_VERSION`] as it is and refuses any other.
 pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
     if user_version(conn)? == SCHEMA_VERSION {
@@ -616,6 +647,7 @@ pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
         MARKS_VERSION,
         SAID_AT_VERSION,
         SPLITS_VERSION,
+        SUMMARIES_VERSION,
     ]
     .contains(&have)
     {
@@ -637,6 +669,7 @@ pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
     }
     tx.execute_batch(SCHEMA_24)?;
     tx.execute_batch(SCHEMA_25)?;
+    tx.execute_batch(SCHEMA_26)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     tx.commit()?;
     Ok(())

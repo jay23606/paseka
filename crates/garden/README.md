@@ -49,6 +49,10 @@ binaries are in the release and run under the user unit `paseka-garden.service` 
   with the facts it may rest on, `summary_done` stores a summary whose every statement cites such
   facts, and `people` and `person` show it while all of them stand. No caller in this repository
   writes one.
+- Whole cards (ADR-0202): `card_take` offers a person's card with facts no check has read,
+  `card_done` applies what a check found by the rules of the judge, `card_question` answers the one
+  question to ask the owner next and `card_answer` closes it. The night's stage h and the engine's
+  tools call them.
 - The places bed (ADR-0080): places as `place` entities with a status (`candidate`, `active`,
   `gone`) and the source that found them, typed attributes each with its own `checked_at`,
   `source`, `confidence` and a due time from the TTL of its key, the replaced and older values
@@ -292,6 +296,10 @@ ADR-0047 section 2.
 | `person_important` | sets or clears the owner's mark on a person, kept over merges and their undo; answers the live entity; an unknown entity is `404 not_found`, one that is not a person `400 invalid_request` |
 | `summary_take` | the night stage's page of people due a summary, up to `limit` (at most 100) without those of `skip`: the owner, important people and those with `min_facts` or more facts to rest on, whose summary is missing or was written from another set of facts; each with names, `owner`, the facts and the `basis` of their set; at most 512 KiB, a person larger than a page is cut under `facts_cut`; reads only |
 | `summary_done` | stores each summary of `items` in place of the person's previous one, or answers it `refused` with its `reason` and keeps that one; no items or a blank `model` or `prompt_version` is `400 invalid_request` before any item |
+| `card_take` | the night stage's next person with facts no check has read, without those of `skip`: the owner, close people (marked important, or the 20 with the most facts, 50 at least), then those with `min_facts` or more; every fact with an attribute and up to `limit` (at most 500) unread ones, each with when it was said; at most 512 KiB; reads only |
+| `card_done` | applies the findings of one card in one unit of work and marks the `checked` facts read; each outcome has its `change_id` for `reconcile_undo` and its `question_id`; a fact of somebody else is `400 invalid_request`, an unknown person `404 not_found` |
+| `card_question` | the oldest open question about the owner, else about a close person, with both facts, and how many are open; reads only |
+| `card_answer` | closes a question: `first` or `second` holds, `both` hold, or `move` the first fact to the person of `into`; a question that is not open is `404 not_found` |
 | `places_search` | places of the bed by status, distance from `near` or the profile's `home`, cuisine, rating and price, without the latest verdict -1 or a banned cuisine, ranked by verdict, vibe, quality with stale demotion, distance and id; each with its attributes' age and staleness, its marks and `maps_url`; `open_now` answers `open: unknown` until `hours` are read |
 | `places_write` | a batch of places of the bed by `id` or `name` with their attributes' observations, one unit of work; answers per place and attribute what was written or the rule that refused it |
 | `places_verdict` | one verdict of the owner on a place of the bed; a repeated `source_ref` answers its row `repeated` |

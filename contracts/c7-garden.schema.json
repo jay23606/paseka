@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://paseka.invalid/contracts/c7-garden.schema.json",
   "title": "Garden",
-  "description": "C7 (draft): the garden: typed facts about the owner's life with a valid-time and a transaction-time axis, provenance and expiry. `search` (active tier) returns full facts with ids, optionally `as_of` a past time; `pointers` (passive tier) returns at most three one-line pointers to fact ids and never fact text. `propose` writes a candidate into the seedbed, the day's records that `search` and `pointers` return marked `unprocessed` (and `disputed` when one conflicts with a current fact) until the night's processing, after which `search` alone returns a record of a curated document as a `passage` beside the facts; the night stage takes records with `seedbed_take` and hands them to the edge with `seedbed_done`, and the edge accepts each candidate on its own or queues contradictions and doubts for the owner (`digest`, `resolve`). `forget` marks seedbed records, which `search`, `pointers`, `seedbed_take` and `seedbed_done` then leave out until `undo` lifts the marks, and queues the current facts its refs reach for the night's reconciliation. The worker gives every fact the edge accepted without an attribute up to five hints, the current facts nearest to it by the stored vectors (lexical without them) among those of its entity and of the entities that share a name or an alias with it; the night stage takes them with `reconcile_take`, has a model judge each new fact against its hints and hands the verdicts to `reconcile_done`, which merges duplicates, applies supersedes by source rank (and a later dated `raw` or `owner` fact over an open-ended earlier one) and records contradictions for the digest, silently and reversibly: `reconcile_review` lists what was changed and `reconcile_undo` reverses one (ADR-0096). The night stage also takes pairs of entities that may be one with `merge_take`, has a model judge each pair and hands the verdicts to `merge_done`, which merges a pair judged `same` and records every verdict, so a judged pair is never offered again (ADR-0178). `split` moves chosen facts of an entity that mixes two to a new or an existing entity, and `split_undo` reverses one split (ADR-0178 section 10). `dated` lists the current facts that fall on the days of a range, the dated events and the birthdays (ADR-0190). `people` lists the people of the garden in pages, `person` answers one person's card with the value each attribute has now and `person_facts` their facts in pages (ADR-0199), and `person_important` sets or clears the owner's mark on one (ADR-0178 section 10). `people_named` answers who a name is, only where there is no doubt, and `people_now` whom stored entity ids stand for after merges and splits (ADR-0178 section 10). The night stage takes the people whose summary is due with `summary_take`, has a model write a few sentences from their facts and hands them to `summary_done`, which stores a summary only when each statement cites facts it may rest on; `people` and `person` show it only while every cited fact still stands (ADR-0199 section 7). `places_search` answers the places bed, typed places with per-attribute freshness, the owner's verdicts and the bed profile, apart from facts; `places_write` writes a batch of places with their attributes into it, `places_verdict` one verdict of the owner and `places_profile` one row of the bed profile (ADR-0080). Secrets enter only as a vault reference. A miss is reported as C1 `garden_miss`. The daemon `paseka-garden serve` serves the operations in `x-methods`: each is `POST /v1/<name>` with the input as the JSON body over HTTP/1.1 on a unix socket, one request per connection; a `200` answer carries the output and any other status carries `Error` (`x-transport`, `x-error`, ADR-0047, ADR-0051, ADR-0055). `search` and `pointers` take an optional `view`, a person's view of the garden, applied inside the store before ranking (ADR-0181 section 7); every other method is the owner's alone, and its input, closed like every input, refuses a `view` as `invalid_request`.",
+  "description": "C7 (draft): the garden: typed facts about the owner's life with a valid-time and a transaction-time axis, provenance and expiry. `search` (active tier) returns full facts with ids, optionally `as_of` a past time; `pointers` (passive tier) returns at most three one-line pointers to fact ids and never fact text. `propose` writes a candidate into the seedbed, the day's records that `search` and `pointers` return marked `unprocessed` (and `disputed` when one conflicts with a current fact) until the night's processing, after which `search` alone returns a record of a curated document as a `passage` beside the facts; the night stage takes records with `seedbed_take` and hands them to the edge with `seedbed_done`, and the edge accepts each candidate on its own or queues contradictions and doubts for the owner (`digest`, `resolve`). `forget` marks seedbed records, which `search`, `pointers`, `seedbed_take` and `seedbed_done` then leave out until `undo` lifts the marks, and queues the current facts its refs reach for the night's reconciliation. The worker gives every fact the edge accepted without an attribute up to five hints, the current facts nearest to it by the stored vectors (lexical without them) among those of its entity and of the entities that share a name or an alias with it; the night stage takes them with `reconcile_take`, has a model judge each new fact against its hints and hands the verdicts to `reconcile_done`, which merges duplicates, applies supersedes by source rank (and a later dated `raw` or `owner` fact over an open-ended earlier one) and records contradictions for the digest, silently and reversibly: `reconcile_review` lists what was changed and `reconcile_undo` reverses one (ADR-0096). The night stage also takes pairs of entities that may be one with `merge_take`, has a model judge each pair and hands the verdicts to `merge_done`, which merges a pair judged `same` and records every verdict, so a judged pair is never offered again (ADR-0178). `split` moves chosen facts of an entity that mixes two to a new or an existing entity, and `split_undo` reverses one split (ADR-0178 section 10). `dated` lists the current facts that fall on the days of a range, the dated events and the birthdays (ADR-0190). `people` lists the people of the garden in pages, `person` answers one person's card with the value each attribute has now and `person_facts` their facts in pages (ADR-0199), and `person_important` sets or clears the owner's mark on one (ADR-0178 section 10). `people_named` answers who a name is, only where there is no doubt, and `people_now` whom stored entity ids stand for after merges and splits (ADR-0178 section 10). The night stage takes the people whose summary is due with `summary_take`, has a model write a few sentences from their facts and hands them to `summary_done`, which stores a summary only when each statement cites facts it may rest on; `people` and `person` show it only while every cited fact still stands (ADR-0199 section 7). The night stage reads whole cards of people with `card_take`, has a model look for facts that cannot hold together and hands what it found to `card_done`, which applies it by the rules of `reconcile_done` or keeps it as a question; `card_question` answers the one to ask the owner next and `card_answer` closes it (ADR-0202). `places_search` answers the places bed, typed places with per-attribute freshness, the owner's verdicts and the bed profile, apart from facts; `places_write` writes a batch of places with their attributes into it, `places_verdict` one verdict of the owner and `places_profile` one row of the bed profile (ADR-0080). Secrets enter only as a vault reference. A miss is reported as C1 `garden_miss`. The daemon `paseka-garden serve` serves the operations in `x-methods`: each is `POST /v1/<name>` with the input as the JSON body over HTTP/1.1 on a unix socket, one request per connection; a `200` answer carries the output and any other status carries `Error` (`x-transport`, `x-error`, ADR-0047, ADR-0051, ADR-0055). `search` and `pointers` take an optional `view`, a person's view of the garden, applied inside the store before ranking (ADR-0181 section 7); every other method is the owner's alone, and its input, closed like every input, refuses a `view` as `invalid_request`.",
   "x-methods": [
     {
       "name": "search",
@@ -173,6 +173,26 @@
       "name": "summary_done",
       "input": "#/$defs/SummaryDoneRequest",
       "output": "#/$defs/SummaryDoneResponse"
+    },
+    {
+      "name": "card_take",
+      "input": "#/$defs/CardTakeRequest",
+      "output": "#/$defs/CardTakeResponse"
+    },
+    {
+      "name": "card_done",
+      "input": "#/$defs/CardDoneRequest",
+      "output": "#/$defs/CardDoneResponse"
+    },
+    {
+      "name": "card_question",
+      "input": "#/$defs/CardQuestionRequest",
+      "output": "#/$defs/CardQuestionResponse"
+    },
+    {
+      "name": "card_answer",
+      "input": "#/$defs/CardAnswerRequest",
+      "output": "#/$defs/CardAnswerResponse"
     }
   ],
   "x-transport": {
@@ -2865,7 +2885,7 @@
     },
     "ErrorCode": {
       "type": "string",
-      "description": "Error class; its HTTP status: `invalid_request` 400 (the body is not the method input, a `places_search` with `open_now` and no `local_time` or with a `local_time` on no real date from 1970 or with `max_distance_m` and no point, a `places_write` place with both or neither of `id` and `name`, a refused `places_verdict` or a refused `places_profile`, a `reconcile_done` hint that is not one of its item's, a `reconcile_undo` of a change that cannot be undone, a `merge_done` pair of one entity, of two kinds without `into_kind`, with an `into_kind` that neither entity has or that would merge the owner's entity away, or with an empty reason, a `merge_undo` of a merge already undone or whose surviving entity was merged away since, a `split` with both or neither of `entity` and `name` in `into` or refused by a rule of `SplitRequest`, a `split_undo` of a split already undone or with a side merged away since, a `person_important` of an entity that is not a person, a `people_named` without names or with more than 50, a `people_now` without ids, with more than 200 or whose answer is too large, a `summary_done` without items or with a blank or over-long `model` or `prompt_version`), `forbidden` 403, `unknown_method` 404, `not_found` 404 (a `resolve` of an unknown or closed item, a `seedbed_done` of an unknown or forgotten seedbed ref, a `forget` of an unknown seedbed ref, a `forget_done` of an unknown row, a `reconcile_done` of a fact that neither waits with hints nor was judged, a `reconcile_undo` of an unknown change, a `merge_done` of an unknown entity, a `merge_undo` of an unknown merge, a `split` of an unknown entity or fact, a `split_undo` of an unknown split, a `person_important` of an unknown entity, a `places_verdict` of a `place` or `better_than` that is no place of the bed), `replacement_refused` 409, `too_large` 413, `store_failed` 500, `busy` 503 (any method whose store stayed locked by another connection past its busy timeout; a transient failure, the call may be made again).",
+      "description": "Error class; its HTTP status: `invalid_request` 400 (the body is not the method input, a `places_search` with `open_now` and no `local_time` or with a `local_time` on no real date from 1970 or with `max_distance_m` and no point, a `places_write` place with both or neither of `id` and `name`, a refused `places_verdict` or a refused `places_profile`, a `reconcile_done` hint that is not one of its item's, a `reconcile_undo` of a change that cannot be undone, a `merge_done` pair of one entity, of two kinds without `into_kind`, with an `into_kind` that neither entity has or that would merge the owner's entity away, or with an empty reason, a `merge_undo` of a merge already undone or whose surviving entity was merged away since, a `split` with both or neither of `entity` and `name` in `into` or refused by a rule of `SplitRequest`, a `split_undo` of a split already undone or with a side merged away since, a `person_important` of an entity that is not a person, a `people_named` without names or with more than 50, a `people_now` without ids, with more than 200 or whose answer is too large, a `card_done` or `card_answer` that breaks a rule of its request, a `summary_done` without items or with a blank or over-long `model` or `prompt_version`), `forbidden` 403, `unknown_method` 404, `not_found` 404 (a `resolve` of an unknown or closed item, a `seedbed_done` of an unknown or forgotten seedbed ref, a `forget` of an unknown seedbed ref, a `forget_done` of an unknown row, a `reconcile_done` of a fact that neither waits with hints nor was judged, a `reconcile_undo` of an unknown change, a `merge_done` of an unknown entity, a `merge_undo` of an unknown merge, a `split` of an unknown entity or fact, a `card_done` of an unknown person, a `card_answer` of an unknown or closed question, a `split_undo` of an unknown split, a `person_important` of an unknown entity, a `places_verdict` of a `place` or `better_than` that is no place of the bed), `replacement_refused` 409, `too_large` 413, `store_failed` 500, `busy` 503 (any method whose store stayed locked by another connection past its busy timeout; a transient failure, the call may be made again).",
       "enum": [
         "invalid_request",
         "forbidden",
@@ -4176,6 +4196,383 @@
       },
       "required": [
         "items"
+      ],
+      "additionalProperties": false
+    },
+    "CardTakeRequest": {
+      "type": "object",
+      "description": "Night stage: the next person whose card holds facts not checked yet, with those facts and the core of the card (ADR-0202). Order: the owner, then the people marked important, then the other close ones, each by more facts not checked and `entity` by code point, then the rest alike. Close to the owner are the people marked important and, of those with at least 50 current facts, the 20 with the most. Reads only.",
+      "properties": {
+        "min_facts": {
+          "type": "integer",
+          "description": "How many usable facts a person who is neither the owner nor close needs to be offered.",
+          "minimum": 1
+        },
+        "limit": {
+          "type": "integer",
+          "description": "At most this many facts not checked yet; default 100.",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "skip": {
+          "type": "array",
+          "description": "Ids of entities to leave out, as this method gave them.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "min_facts"
+      ],
+      "additionalProperties": false
+    },
+    "CardFact": {
+      "type": "object",
+      "description": "A fact of a card as the check reads it.",
+      "properties": {
+        "fact": {
+          "$ref": "#/$defs/Fact"
+        },
+        "attribute": {
+          "type": "string",
+          "description": "The single-valued attribute it sets, if any.",
+          "minLength": 1
+        },
+        "said_at": {
+          "type": "number",
+          "description": "When its latest source said it (Unix time, negative before 1970)."
+        },
+        "checked": {
+          "type": "boolean",
+          "description": "Whether an earlier check has read it."
+        }
+      },
+      "required": [
+        "fact",
+        "said_at",
+        "checked"
+      ],
+      "additionalProperties": false
+    },
+    "PersonCard": {
+      "type": "object",
+      "description": "One person's card for the check: every usable fact with an attribute and a window of the facts not checked yet.",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "description": "The entity's id.",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "description": "The entity's name.",
+          "minLength": 1
+        },
+        "aliases": {
+          "type": "array",
+          "description": "The entity's other names, those that fit.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "owner": {
+          "type": "boolean",
+          "description": "Whether this is the owner's own entity."
+        },
+        "important": {
+          "type": "boolean",
+          "description": "Whether the owner marked the person important."
+        },
+        "facts": {
+          "type": "array",
+          "description": "The core first, then the window, each newest first; no fact twice.",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/CardFact"
+          }
+        },
+        "left": {
+          "type": "integer",
+          "description": "Facts not checked yet that are not in the window.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "entity",
+        "name",
+        "aliases",
+        "owner",
+        "important",
+        "facts",
+        "left"
+      ],
+      "additionalProperties": false
+    },
+    "CardTakeResponse": {
+      "type": "object",
+      "description": "The next card to check, at most 512 KiB of JSON.",
+      "properties": {
+        "card": {
+          "$ref": "#/$defs/PersonCard"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "CardRelation": {
+      "type": "string",
+      "description": "What a check found: `duplicate` (`fact` says what `other` says), `supersedes` (`fact` replaces `other`), `contradiction` (both cannot hold), `other_person` (`fact` is about somebody else).",
+      "enum": [
+        "duplicate",
+        "supersedes",
+        "contradiction",
+        "other_person"
+      ]
+    },
+    "CardFinding": {
+      "type": "object",
+      "description": "One finding of a check.",
+      "properties": {
+        "fact": {
+          "type": "string",
+          "description": "Id of a fact of the card.",
+          "minLength": 1
+        },
+        "other": {
+          "type": "string",
+          "description": "Id of the other fact of the card; absent only for `other_person`.",
+          "minLength": 1
+        },
+        "relation": {
+          "$ref": "#/$defs/CardRelation"
+        },
+        "note": {
+          "type": "string",
+          "description": "The judge's one-line reason.",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "fact",
+        "relation",
+        "note"
+      ],
+      "additionalProperties": false
+    },
+    "CardDoneRequest": {
+      "type": "object",
+      "description": "Night stage: what the check of one card found, applied in one unit of work (ADR-0202 section 3), and the facts it read. `invalid_request`: a blank `judge`, a fact that is not one of the person's, a finding without `other` that is not `other_person` or with it that is, or of a fact with itself. Nothing changes then.",
+      "properties": {
+        "entity": {
+          "type": "string",
+          "description": "The person's id, as `card_take` gave it.",
+          "minLength": 1
+        },
+        "judge": {
+          "type": "string",
+          "description": "The model and the version of its prompt.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "checked": {
+          "type": "array",
+          "description": "Ids of the facts that were read.",
+          "maxItems": 2000,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "findings": {
+          "type": "array",
+          "description": "The findings, in the order they are applied.",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/CardFinding"
+          }
+        }
+      },
+      "required": [
+        "entity",
+        "judge",
+        "checked",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "CardOutcome": {
+      "type": "object",
+      "description": "What `card_done` did with one finding.",
+      "properties": {
+        "fact": {
+          "type": "string",
+          "description": "The finding's `fact`."
+        },
+        "other": {
+          "type": "string",
+          "description": "The finding's `other`, if any."
+        },
+        "applied": {
+          "$ref": "#/$defs/ReconcileApplied"
+        },
+        "change_id": {
+          "type": "integer",
+          "description": "The change for `reconcile_undo`, if there is one.",
+          "minimum": 1
+        },
+        "question_id": {
+          "type": "integer",
+          "description": "The question for the owner, if there is one.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "fact",
+        "applied"
+      ],
+      "additionalProperties": false
+    },
+    "CardDoneResponse": {
+      "type": "object",
+      "description": "The outcomes, one per finding in the order given.",
+      "properties": {
+        "outcomes": {
+          "type": "array",
+          "description": "Outcomes.",
+          "items": {
+            "$ref": "#/$defs/CardOutcome"
+          }
+        }
+      },
+      "required": [
+        "outcomes"
+      ],
+      "additionalProperties": false
+    },
+    "CardQuestionRequest": {
+      "type": "object",
+      "description": "The one question to ask the owner next (ADR-0202 section 4). Reads only.",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "CardQuestion": {
+      "type": "object",
+      "description": "A question the check of a card could not settle.",
+      "properties": {
+        "question_id": {
+          "type": "integer",
+          "description": "Its id for `card_answer`.",
+          "minimum": 1
+        },
+        "entity": {
+          "type": "string",
+          "description": "The person's id."
+        },
+        "name": {
+          "type": "string",
+          "description": "The person's name."
+        },
+        "relation": {
+          "$ref": "#/$defs/CardRelation"
+        },
+        "note": {
+          "type": "string",
+          "description": "The judge's one-line reason."
+        },
+        "first": {
+          "$ref": "#/$defs/CardFact"
+        },
+        "second": {
+          "$ref": "#/$defs/CardFact"
+        },
+        "asked_at": {
+          "type": "number",
+          "description": "When the check raised it (Unix time).",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "question_id",
+        "entity",
+        "name",
+        "relation",
+        "note",
+        "first",
+        "asked_at"
+      ],
+      "additionalProperties": false
+    },
+    "CardQuestionResponse": {
+      "type": "object",
+      "description": "The oldest open question about the owner, else about a close person (see `CardTakeRequest`), of `other_person` the first three of a person only; absent when there is none.",
+      "properties": {
+        "question": {
+          "$ref": "#/$defs/CardQuestion"
+        },
+        "open": {
+          "type": "integer",
+          "description": "Open questions about the owner and close people, `other_person` counted for the first three facts of a person only.",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "additionalProperties": false
+    },
+    "CardAnswerKind": {
+      "type": "string",
+      "description": "The owner's answer: `first` or `second` holds and the other does not, `both` hold (for `other_person`, the fact is about this person), `move` (the first fact is about the person of `into`).",
+      "enum": [
+        "first",
+        "second",
+        "both",
+        "move"
+      ]
+    },
+    "CardAnswerRequest": {
+      "type": "object",
+      "description": "Close a question by the owner's answer. An unknown or closed question is `not_found`; `invalid_request` is `first` or `second` for `other_person`, `into` without `move` or `move` without `into`, and a move a `split` refuses. Nothing changes then.",
+      "properties": {
+        "question_id": {
+          "type": "integer",
+          "description": "The question.",
+          "minimum": 1
+        },
+        "answer": {
+          "$ref": "#/$defs/CardAnswerKind"
+        },
+        "into": {
+          "$ref": "#/$defs/SplitInto"
+        }
+      },
+      "required": [
+        "question_id",
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    "CardAnswerResponse": {
+      "type": "object",
+      "description": "The question is closed.",
+      "properties": {
+        "question_id": {
+          "type": "integer",
+          "description": "The question.",
+          "minimum": 1
+        },
+        "split_id": {
+          "type": "integer",
+          "description": "The split of a `move`, for `split_undo`.",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "question_id"
       ],
       "additionalProperties": false
     }

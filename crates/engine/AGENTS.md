@@ -27,7 +27,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `garden_search` and `garden_propose`, registered only when the socket is set, with
   `garden_review` (C7 `reconcile_review`, what the night's judge changed on its own, and with
   `list: merges` C7 `merge_review`, the entities the garden merged; it never reports them
-  unasked). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
+  unasked; with `list: questions` C7 `card_question`) and `garden_answer` (C7 `card_answer`, the
+  owner's own turns only). `tests/garden.rs` runs them on the fake and once on a real `paseka-garden serve`.
 - The one test of a real gateway is `tests/qb_contract.rs`: qb's binary at the pin, on fake vendors,
   ignored in the ordinary run and run by the CI job `qb-contract` (ADR-0038 section 6).
 - MCP servers are reached only on loopback over the `gateway.rs` reader (ADR-0015, ADR-0026);
@@ -146,6 +147,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   reserve the expected answer of each call too, so that they leave the share whole. It proposes nothing, no
   stage reads a summary, and its report lines hold counts and refusal reasons only. `--dry-run` calls
   no model and writes nothing.
+  Stage h, the check of whole cards (ADR-0202, `night/stages/card.rs`, its rendering and parsers
+  `night/card_check.rs`, its prompts `card_check.txt` and `card_verify.txt` under one
+  `card_check::CARD_PROMPT_VERSION`: raise it with every change of either), runs before stage g on
+  `night::CARD_SHARE` of the budget: a window of `card_take`, one check, one check of its findings
+  against the source lines of the archive, `card_done`. A claim the sources refute is dropped, a pair
+  they do not settle becomes a contradiction, and whom a fact is about is only ever a question.
   `paseka-engine merge-pass --out PATH [--apply]` runs stage e's walk alone over the garden its
   config names, by hand on a copy (runbook `night-gardener.md` 6c): it judges every pair, hands the
   verdicts to `merge_done` only with `--apply`, and writes names, reasons and outcomes per pair to

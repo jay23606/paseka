@@ -64,7 +64,7 @@ const DAY: i64 = 86_400;
 /// tool family of the lint: every quoted snake-case word of their sources with a family prefix,
 /// a superset of their tools. `tests/skills_lint.rs` keeps it equal to the sources. The plugins'
 /// tools come from the installed packages at run time.
-pub const PASEKA_TOOLS: [&str; 81] = [
+pub const PASEKA_TOOLS: [&str; 82] = [
     "aim_append",
     "aim_close",
     "aim_create",
@@ -91,6 +91,7 @@ pub const PASEKA_TOOLS: [&str; 81] = [
     "core_prompt_propose",
     "core_prompt_restore",
     "core_prompt_set",
+    "garden_answer",
     "garden_error",
     "garden_propose",
     "garden_review",

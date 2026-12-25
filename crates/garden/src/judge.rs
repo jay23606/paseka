@@ -485,12 +485,99 @@ impl Did {
     }
 }
 
+/// What [`apply_pair`] did with one verdict.
+pub(crate) struct Paired {
+    /// The outcome.
+    pub(crate) applied: c7::ReconcileApplied,
+    /// The change [`undo`] reverses, if there is one.
+    pub(crate) change: Option<i64>,
+    /// The open digest item of the pair when it stays disputed.
+    pub(crate) disputed: Option<i64>,
+}
+
+/// Applies the verdict `v` of `judge` on two current facts that need not wait for the judge
+/// (ADR-0202 section 3), by the rules of [`apply`] and with the same record. A pair kept apart is
+/// `not_applied`, and one already in an open digest item gets no second one.
+///
+/// # Errors
+///
+/// Failures of the store or the edge tables.
+pub(crate) fn apply_pair(
+    edge: &mut Edge<'_>,
+    fact: &Fact,
+    candidate: &str,
+    v: &c7::ReconcileVerdict,
+    judge: &str,
+    now: UnixTime,
+) -> Result<Paired, EdgeError> {
+    let hint = FactId(v.hint.clone());
+    let conn = edge.store().conn();
+    let nothing = |disputed| Paired {
+        applied: c7::ReconcileApplied::NotApplied,
+        change: None,
+        disputed,
+    };
+    if kept_pair(conn, &fact.id, &hint)? {
+        return Ok(nothing(None));
+    }
+    let open: Option<i64> = conn
+        .query_row(
+            "SELECT p.id FROM edge_proposal p JOIN reconcile_judgement j ON j.proposal = p.id
+             WHERE p.status = 'queued' AND p.reason = 'contradiction'
+               AND ((p.fact_id = ?1 AND p.conflicts_with = ?2)
+                 OR (p.fact_id = ?2 AND p.conflicts_with = ?1)) LIMIT 1",
+            [&fact.id.0, &hint.0],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if open.is_some() {
+        return Ok(nothing(open));
+    }
+    let mut applied = Applied {
+        rests: Rests::Sources,
+        ..Applied::default()
+    };
+    let did = applied.apply(edge, fact, candidate, v, now)?;
+    let linked = c7::ReconcileVerdict {
+        note: Some(LINKED.to_owned()),
+        ..v.clone()
+    };
+    let judged = Judged {
+        fact,
+        judge,
+        basis: Basis::Lexical,
+        model: None,
+        now,
+    };
+    let v = if did.linked { &linked } else { v };
+    let change = record(edge.store().conn(), &judged, v, did.applied, did.proposal)?;
+    Ok(Paired {
+        applied: did.applied,
+        change: is_change(did.applied, did.linked).then_some(change),
+        disputed: (did.applied == c7::ReconcileApplied::Contradiction)
+            .then_some(did.proposal)
+            .flatten(),
+    })
+}
+
 /// What the verdicts of one fact applied so far.
 #[derive(Default)]
 struct Applied {
     disputed: bool,
     superseded: bool,
     merged: bool,
+    /// What a supersede rests on.
+    rests: Rests,
+}
+
+/// What lets a supersede stand.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Rests {
+    /// The rank and the dates of the facts ([`supersedes`]).
+    #[default]
+    Rank,
+    /// Their sources, which were read, so [`said_later`] is enough too.
+    Sources,
 }
 
 impl Applied {
@@ -540,7 +627,9 @@ impl Applied {
                 Did::of(c7::ReconcileApplied::NotApplied, None)
             }
             c7::ReconcileRelation::Supersedes => {
-                if supersedes(fact, &hint) {
+                if supersedes(fact, &hint)
+                    || (self.rests == Rests::Sources && said_later(fact, &hint))
+                {
                     edge.retract(&hint_id, id, true, now)?;
                     self.superseded = true;
                     Did::of(c7::ReconcileApplied::Superseded, None)
@@ -572,6 +661,15 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
         || (source_rank(new.provenance.kind) >= source_rank(SourceKind::Raw)
             && new.valid_from > old.valid_from
             && old.valid_to.is_none())
+}
+
+/// Whether `new` may supersede `old` by its date alone, once the check of a card has read what the
+/// sources of both say (ADR-0202 section 3): it was observed later and holds from no earlier, and
+/// `old` is not the owner's own word, which only their later word replaces.
+fn said_later(new: &Fact, old: &Fact) -> bool {
+    source_rank(old.provenance.kind) < source_rank(SourceKind::Owner)
+        && new.provenance.observed_at > old.provenance.observed_at
+        && new.valid_from >= old.valid_from
 }
 
 /// The rank order of facts (ADR-0046 section 2): whether `new` wins over `old` by the higher

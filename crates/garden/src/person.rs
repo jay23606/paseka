@@ -30,12 +30,13 @@ const BELIEVED: &str = "f.entity = ?2 AND f.sensitivity <> 'secret' AND f.record
     AND (f.expires_at IS NULL OR ?1 < f.expires_at)";
 
 /// A fact over alias `f` whose attribute is none of [`hidden`], bound as `?3`.
-const SHOWN: &str = "(f.attribute IS NULL OR instr(?3, char(31) || f.attribute || char(31)) = 0)";
+pub(crate) const SHOWN: &str =
+    "(f.attribute IS NULL OR instr(?3, char(31) || f.attribute || char(31)) = 0)";
 
 /// The attributes of `entity` that its page leaves out, each between unit separators: on the owner's
 /// the rules of the assistant's work ([`working_rule`]), on anyone else's none. Their facts stay in
 /// the garden, where `search` finds them.
-fn hidden(store: &Store, entity: &str) -> Result<String, StoreError> {
+pub(crate) fn hidden(store: &Store, entity: &str) -> Result<String, StoreError> {
     let mut out = String::from("\u{1f}");
     if entity != store::OWNER {
         return Ok(out);

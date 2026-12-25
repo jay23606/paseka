@@ -17,9 +17,9 @@ use crate::tools::connectors::{self, ASSISTANT_SOCKET, Broker};
 use crate::tools::redact::Redactor;
 use crate::tools::web::{DEFAULT_EXTRACT_CHAR_LIMIT, EXA_CALL_TIMEOUT, Web, clamp_char_limit};
 use crate::tools::{
-    ArchiveRead, ArchiveSearch, Budget, CorePromptPropose, DuplicateTool, Forget, GardenPropose,
-    GardenReview, GardenSearch, Memory, ReactToMessage, Reactions, Registry, ServiceUnit,
-    SessionSearch, SetModel, Stash, StashList,
+    ArchiveRead, ArchiveSearch, Budget, CorePromptPropose, DuplicateTool, Forget, GardenAnswer,
+    GardenPropose, GardenReview, GardenSearch, Memory, ReactToMessage, Reactions, Registry,
+    ServiceUnit, SessionSearch, SetModel, Stash, StashList,
 };
 use crate::{aim_run, archive, garden, gateway, journal};
 
@@ -233,7 +233,7 @@ pub struct TurnRun<'a> {
 /// over it and `stores` when the garden or the archive is configured and `archive_read` when the
 /// archive is, then `set_model` over `gateway`, then `core_prompt_propose` over the prompts store
 /// beside `db` with the core's `seeds`, then `react_to_message` when the run records reactions,
-/// then `garden_search`, `garden_review` and `garden_propose` when the garden is configured,
+/// then `garden_search`, `garden_review`, `garden_answer` and `garden_propose` when the garden is configured,
 /// then the mail and calendar tools of the connectors runner's assistant socket. A
 /// tool is offered only with a store it serves beyond the journal, which `session_search` covers,
 /// so the model never meets a tool that can only answer that its store is not configured.
@@ -287,6 +287,7 @@ pub fn journal_tools(
     if let Some(garden) = stores.garden {
         tools.register(Box::new(GardenSearch::new(garden.clone())))?;
         tools.register(Box::new(GardenReview::new(garden.clone())))?;
+        tools.register(Box::new(GardenAnswer::new(garden.clone(), origin)))?;
         tools.register(Box::new(GardenPropose::new(garden, origin)))?;
     }
     if let Some(settings) = stores.connectors {

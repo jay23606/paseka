@@ -24,6 +24,7 @@ pub const PASEKA_TOOLS: &[&str] = &[
     "archive_read",
     "archive_search",
     "forget",
+    "garden_answer",
     "garden_propose",
     "garden_review",
     "garden_search",

@@ -334,8 +334,11 @@ own, after a dry run; `ci/units_run.py` starts the service once on its synthetic
 
 Section `night`: `route`, `state`, `max_usd`, `weekly_share` (section 6), the four prices,
 `max_prompt_tokens` (1,000 to 100,000, default 60,000), `max_tokens`, `timeout`, `seed_batch` (1
-to 100), `sources`, `separator`, `roles`, `message_chars` (200 to 16,384) and `summary_min_facts` (1
-to 100, default 5). `separator` and
+to 100), `sources`, `separator`, `roles`, `message_chars` (200 to 16,384) `summary_min_facts` (1
+to 100, default 5) and `assistant_entity` (default `Paseka assistant`): the id or the name of the
+garden's entity that is this install's assistant. A rule of the assistant's own work, which the model
+names on the owner or on `this assistant`, is written there; the garden may hold another assistant
+under a plain name, such as an old project of the owner's. `separator` and
 `roles` have no effect: the engine does not read them, and a file that sets them loads. It also
 reads `qb.socket`, `garden.socket`, `memory.socket`, `api.qbd_socket` and `api.qbd_bearer_file`;
 stage c needs the archive only when `sources` names one.

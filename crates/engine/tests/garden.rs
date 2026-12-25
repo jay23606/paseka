@@ -17,7 +17,7 @@ use paseka_engine::garden::{self, DEFAULT_POINTERS_DEADLINE};
 use paseka_engine::policy::Origin;
 use paseka_engine::prompt::garden::{CoreProfile, recall, recall_query, with_core_block};
 use paseka_engine::tools::{
-    Context, GardenPropose, GardenReview, GardenSearch, Interrupt, Output, Registry,
+    Context, GardenAnswer, GardenPropose, GardenReview, GardenSearch, Interrupt, Output, Registry,
 };
 use paseka_engine::wire::c7;
 use real_garden::Garden;
@@ -71,6 +71,9 @@ fn call(fake: &FakeGateway, origin: Origin, name: &str, input: Value) -> Output 
         .unwrap();
     registry
         .register(Box::new(GardenReview::new(client.clone())))
+        .unwrap();
+    registry
+        .register(Box::new(GardenAnswer::new(client.clone(), origin)))
         .unwrap();
     registry
         .register(Box::new(GardenPropose::new(client, origin)))
@@ -838,6 +841,98 @@ fn garden_review_refuses_change_filters_with_list_merges() {
         "garden_review",
         json!({"list": "facts"}),
     );
-    assert_eq!(error(&refused), "list must be changes or merges");
+    assert_eq!(error(&refused), "list must be changes, merges or questions");
     assert_eq!(bodies(&fake), Vec::<Value>::new());
+}
+
+/// `garden_review` with `list: questions` reads C7 `card_question` and shows the one question with
+/// both facts, what the check said and how many are open.
+#[test]
+fn garden_review_gives_the_one_question_to_ask_next() {
+    let side = |id: &str, text: &str| {
+        json!({"fact": {"fact": text, "entity": "p-bob", "valid_from": 1_700_000_000,
+                "source_ref": "chat:1", "score": 0, "fact_id": id},
+            "said_at": 1_700_000_000, "checked": true})
+    };
+    let body = json!({"open": 3, "question": {"question_id": 7, "entity": "p-bob", "name": "Bob",
+        "relation": "contradiction", "note": "two cities at once", "asked_at": 1_700_000_060,
+        "first": side("f1", "Bob lives in Porto."), "second": side("f2", "Bob lives in Riga.")}});
+    let fake = garden_answering("POST /v1/card_question", 200, &body);
+    let ask = |input| call(&fake, Origin::TopLevelOwner, "garden_review", input);
+    let answer = ok(&ask(json!({"list": "questions"})));
+    assert_eq!(
+        (&answer["open"], &answer["next"]["question"]),
+        (&json!(3), &json!(7))
+    );
+    assert_eq!(answer["next"]["person"], "Bob");
+    assert_eq!(answer["next"]["why"], "two cities at once");
+    assert_eq!(answer["next"]["first"]["fact"], "Bob lives in Porto.");
+    assert_eq!(answer["next"]["second"]["said"], "2023-11-14T22:13:20Z");
+    let refused = ask(json!({"list": "questions", "limit": 5}));
+    assert!(error(&refused).contains("one at a time"), "{refused:?}");
+    assert_eq!(bodies(&fake), [json!({})]);
+}
+
+/// `garden_answer` hands the owner's words over as C7 `card_answer`, moves a fact only to a person
+/// the garden knows for sure or to a new one, and works in the owner's own turns alone.
+#[test]
+fn garden_answer_records_what_the_owner_said() {
+    let fake = garden_answering("POST /v1/card_answer", 200, &json!({"question_id": 7}));
+    fake.respond(
+        "POST /v1/people_named",
+        Box::new(|request| {
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            let answer = match asked["names"][0].as_str().unwrap() {
+                "Bob Kern" => json!({"status": "known",
+                    "person": {"entity": "p-kern", "name": "Bob Kern", "owner": false}}),
+                "Bob" => json!({"status": "ambiguous"}),
+                _ => json!({"status": "unknown"}),
+            };
+            json_bytes(200, json!({"answers": [answer]}).to_string().as_bytes())
+        }),
+    );
+    let say = |origin, input| call(&fake, origin, "garden_answer", input);
+    let owner = Origin::TopLevelOwner;
+    ok(&say(owner, json!({"question": 7, "answer": "second"})));
+    ok(&say(
+        owner,
+        json!({"question": 7, "answer": "move", "person": "Bob Kern"}),
+    ));
+    ok(&say(
+        owner,
+        json!({"question": 7, "answer": "move", "person": "Rob Roe"}),
+    ));
+    for (input, why) in [
+        (
+            json!({"question": 7, "answer": "move", "person": "Bob"}),
+            "several people",
+        ),
+        (json!({"question": 7, "answer": "move"}), "needs person"),
+        (
+            json!({"question": 7, "answer": "both", "person": "Bob"}),
+            "move alone",
+        ),
+        (json!({"question": 0, "answer": "both"}), "the number"),
+        (json!({"question": 7, "answer": "yes"}), "answer must be"),
+    ] {
+        let refused = say(owner, input);
+        assert!(error(&refused).contains(why), "{refused:?}");
+    }
+    let refused = say(Origin::Other, json!({"question": 7, "answer": "both"}));
+    assert!(
+        error(&refused).contains("only the owner's own turn"),
+        "{refused:?}"
+    );
+    let sent: Vec<Value> = bodies(&fake)
+        .into_iter()
+        .filter(|b| b.get("answer").is_some())
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!({"question_id": 7, "answer": "second"}),
+            json!({"question_id": 7, "answer": "move", "into": {"entity": "p-kern"}}),
+            json!({"question_id": 7, "answer": "move", "into": {"name": "Rob Roe"}}),
+        ]
+    );
 }
