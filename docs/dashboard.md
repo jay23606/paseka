@@ -118,13 +118,23 @@ day. The layer of goals and deadlines holds your goals on their due days and you
 day they remind you, at most three lines a day, the third "+N more" when there are more; a day is
 green once all its goals are done and amber once it passed with one not done.
 
-Agents (ADR-0130 section 8) shows what the assistant is doing from the hive: the agents' board,
-which opens from a cache at once and refreshes behind; a card's title opens the card, read only:
-what it waits for, its rounds with each run, the gate and the judge's verdict, the steers and its
-report.
-Plugins lists what the bot can take care of, each plugin with its switch, developer ones apart.
-"Open" on a plugin that is on leads to its page, drawn from its view spec
-([product plugins](plugins.md), for example nutrition with calories, protein, fat and carbs).
+Agents (ADR-0130 section 8) shows what the assistant's agents do, in three columns: in progress,
+waiting and done lately, each with its count. A task that waits for your answer comes first among the
+waiting ones and is marked "Waiting for your answer" with its question; "Done lately" begins with what
+was done for you today. Below them "Schedule and what comes next" is folded: the tasks put off and the
+reminders of the next 14 days. The page opens from a cache at once, says how old it is and refreshes by
+itself; when the board or the schedule cannot be read, it says so and shows the other. A task's title
+opens the task, read only: what it waits for, its rounds with each run, the gate and the judge's
+verdict, the steers and its report.
+
+Plugins has a tile for each thing the bot can take care of, with its switch, its version and a link to
+its settings; developer plugins stand apart. The tile of a plugin that is on opens its page, and when
+the plugin keeps days the tile shows its main number of today with the goal and the bar, as on Today.
+A plugin that is off says "Off" and has no page. One that does not load, or did not answer for today,
+says why on its own tile; when no plugin's day can be read, one line above the tiles says so. A
+plugin's page is drawn from its view spec ([product plugins](plugins.md), for example nutrition with
+calories, protein, fat and carbs).
+
 The core prompts are edited in Settings → "Assistant settings", behind the warning: they are kept
 in a store with the history of versions, the web edits them, and the assistant can only propose a
 change (ADR-0138); a proposal waits on Today with the questions.
@@ -134,13 +144,13 @@ or on the day's first opening and then kept (ADR-0188).
 
 ## Settings
 
-Every setting lives in Settings (ADR-0130 section 10): General (this browser's language
-and calendar week, time, goal nudges, server, session), Plugins (each plugin's switch and, on its
-own page, its settings), Connectors, Models and subscriptions, and Assistant settings (the core prompts, behind the warning).
+Every setting lives in Settings (ADR-0130 section 10): General (time, goal nudges, this browser's
+language and calendar week, server, session), Plugins (a tile per plugin with its switch, which opens
+the page of its settings), Connectors, Models and subscriptions, and Assistant settings (the core prompts, behind the warning).
 A plugin's page has a gear "Settings" that leads to its settings; the search field at the top finds
 any setting, general or of a plugin, and a plugin setting found there can be saved in place.
 
-Connectors (ADR-0159 section 6, ADR-0160 section 6) lists every connector of the registry in the
+Connectors (ADR-0159 section 6, ADR-0160 section 6) has a tile for every connector of the registry in the
 host's order with what it gives and the state its live check found: connected with the check's
 line, not connected with the `/secret <NAME>` to send the bot, or failing with what to do and the
 check's line. A connector whose entry has a guide (github, cloudflare) shows its numbered steps with the pages

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, makeDocument, withAttr } from './dom.mjs';
 
 const PLUGINS = [
   { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts and their goals.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: [], writes: [] },
@@ -39,6 +39,7 @@ const routes = {
   'GET /api/settings': function () { return { body: { today: '2030-01-15' } }; },
   'GET /api/plugins': function () { return { body: PLUGINS }; },
   'GET /api/connectors': function () { return { body: CONNECTORS }; },
+  'GET /api/days': function () { return { body: { plugins: [] } }; },
   'GET /api/plugins/activity/settings': function () { return { body: [] }; },
   'GET /api/plugins/garmin/settings': function () { return { body: [{ key: 'history_days', type: 'int', value: '30', default: '30', label: { en: 'History to import, days' }, dated: false }] }; },
   'GET /api/plugins/garmin/view/settings': function () { return { body: SETTINGS_VIEW }; },
@@ -87,7 +88,6 @@ async function settle() { for (let i = 0; i < 20; i++) await new Promise(functio
 async function runTimers() { while (timers.length) { timers.shift()(); await settle(); } }
 async function go(hash) { sandbox.location.hash = hash; (listeners.hashchange || []).forEach(function (fn) { fn(); }); await settle(); }
 const main = document.getElementById('main');
-function withAttr(root, k, v) { return root.all().filter(function (e) { return e.getAttribute(k) === v; }); }
 function rows() { return main.querySelectorAll('li.conn-row'); }
 function row(name) { return withAttr(main, 'data-connector', name)[0] || null; }
 function status() { return main.querySelector('p.conn-status'); }

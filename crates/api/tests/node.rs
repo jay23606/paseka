@@ -168,3 +168,21 @@ fn the_calendar_week_follows_the_setting_and_reads_only_the_plugins_days() {
 fn the_goals_page_shows_each_goal_and_only_what_the_server_says_of_a_change() {
     node("goals_page_node.mjs");
 }
+
+/// Agents: every card the board answers is in one of three columns with the server's counts, what waits for the owner
+/// first and marked, what was done today leading the done ones; the schedule is folded at first; an unread board or
+/// schedule says so and leaves the other. Plugins: a tile per plugin with its main number of today and the link to its
+/// page; one without days, one that is off, a refused one, a developer one and failed days each show as such, and the
+/// switch turns a plugin on.
+#[test]
+fn agents_has_three_columns_and_plugins_a_tile_with_todays_number_each() {
+    node("agents_plugins_node.mjs");
+}
+
+/// Settings: a change on each page sends exactly its requests: General, the plugins' list, a plugin's page and a
+/// connector package's, Connectors, Models, a core prompt and the search; the language and the week stay in the browser.
+/// Each page marks its sub-tab, and the prompts stand behind the warning.
+#[test]
+fn a_change_on_each_page_of_settings_sends_its_request() {
+    node("settings_node.mjs");
+}

@@ -1,4 +1,6 @@
-// A small stand-in DOM for the dashboard's own code under Node: what `i18n.js`, `views.js` and `app.js` touch.
+// A small stand-in DOM for the dashboard's own code under Node: what `i18n.js`, `views.js` and `app.js` touch; and
+// what the scripts on it share.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -75,8 +77,31 @@ export function makeDocument() {
     createElement: function (tag) { return new Element(tag); },
     createElementNS: function (ns, tag) { return new Element(tag); },
     createTextNode: function (v) { return new Text(v); },
+    addEventListener: function () {},
+    removeEventListener: function () {},
     getElementById: function (id) { return html.all().find(function (e) { return e.id === id; }) || null; },
   };
+}
+
+// The elements under `root` whose attribute `k` is `v`.
+export function withAttr(root, k, v) { return root.all().filter(function (e) { return e.getAttribute(k) === v; }); }
+
+// The API's answer that refuses a request.
+export function refusal(status, code, message) { return { status, body: { refusal: { code, message } } }; }
+
+// A plugin of `GET /api/plugins`: a product that is on, with a page and one setting, changed by `more`.
+export function plugin(name, more) {
+  return Object.assign({ name, version: '1.0.0', class: 'product', enabled: true, title: 'The ' + name, summary: 'What it does.', tabs: ['web'], settings_count: 1, reads: [], writes: [] }, more);
+}
+
+// Runs each of `tests` by its name, prints the failed ones and exits 1 when there are any.
+export async function runTests(title, tests) {
+  let failed = 0;
+  for (const [name, run] of Object.entries(tests)) {
+    try { await run(); } catch (e) { failed += 1; console.error(name + ': ' + e.stack); }
+  }
+  if (failed) process.exit(1);
+  console.log(title + ': all checks hold');
 }
 
 // The client of `dir` opened at `hash` in English. `answer(method, target, body)` gives `{status, body}`, a promise of
@@ -104,8 +129,11 @@ export async function openClient(dir, hash, answer) {
     location: { hash },
     history: { replaceState: function (state, title, url) { window.location.hash = url; } },
     addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener: function () {},
     setTimeout: function () { return 0; },
     clearTimeout: function () {},
+    setInterval: function () { return 0; },
+    clearInterval: function () {},
     confirm: function () { return true; },
     performance: { now: function () { return 0; } },
     localStorage: { getItem: function () { return null; }, setItem: function () {} },
@@ -119,6 +147,13 @@ export async function openClient(dir, hash, answer) {
     window, requests, settle,
     main: document.getElementById('main'),
     nav: document.getElementById('nav'),
+    // Presses the button `label` under `root`.
+    pressIn: async function (root, label) {
+      const button = root.querySelectorAll('button').find(function (b) { return b.textContent === label; });
+      assert.ok(button, 'the button ' + label);
+      button.click();
+      await settle();
+    },
     go: async function (to) {
       window.location.hash = to;
       listeners.hashchange.forEach(function (fn) { fn({}); });

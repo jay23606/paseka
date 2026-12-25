@@ -297,25 +297,30 @@ window.PasekaCalendar = (function () {
     return bound > 0 ? Math.max(0, value / bound * 100) : 0;
   }
 
-  // The tiles of today: food, steps, sleep and weight, each with its value and, under a goal, the goal's text and the
+  // One layer today as an element of `spec`, in its tone: its label, its value and, under a goal, the goal's text and the
   // bar. A day without a value has no bar: unknown is not 0.
+  function todayTile(spec, attrs, row, today) {
+    const cell = row.cells[today];
+    const text = cellText(cell);
+    const goal = cell && cell.goal;
+    let bar = null;
+    if (goal && cell.value !== undefined) {
+      const fill = h('span.stat-bar-fill');
+      fill.style.width = barFill(cell.value, goal).toFixed(1) + '%';
+      bar = h('span.stat-bar', { 'aria-hidden': 'true' }, fill);
+    }
+    return h(spec + '.' + todayTone(cell), attrs,
+      h('span.cal-tile-label', { text: row.label }), ' ',
+      h('span.cal-tile-value', null, text || '—', text && row.unit ? h('small', { text: ' ' + row.unit }) : null), ' ',
+      goal ? h('span.cal-tile-goal', { text: t('today_tile_goal', { g: goal.text }) }) : null, bar);
+  }
+
+  // The tiles of today: food, steps, sleep and weight.
   function tiles(rows, today) {
     const shown = TILES.map(function (id) { return rows.find(function (r) { return r.id === id && !r.place; }); }).filter(Boolean);
     if (!shown.length) return null;
     return h('div.cal-tiles', null, shown.map(function (row) {
-      const cell = row.cells[today];
-      const text = cellText(cell);
-      const goal = cell && cell.goal;
-      let bar = null;
-      if (goal && cell.value !== undefined) {
-        const fill = h('span.stat-bar-fill');
-        fill.style.width = barFill(cell.value, goal).toFixed(1) + '%';
-        bar = h('span.stat-bar', { 'aria-hidden': 'true' }, fill);
-      }
-      return h('a.cal-tile.' + todayTone(cell), { href: pluginHref(row.plugin, ''), title: row.title || null },
-        h('span.cal-tile-label', { text: row.label }), ' ',
-        h('span.cal-tile-value', null, text || '—', text && row.unit ? h('small', { text: ' ' + row.unit }) : null), ' ',
-        goal ? h('span.cal-tile-goal', { text: t('today_tile_goal', { g: goal.text }) }) : null, bar);
+      return todayTile('a.cal-tile', { href: pluginHref(row.plugin, ''), title: row.title || null }, row, today);
     }));
   }
 
@@ -337,6 +342,7 @@ window.PasekaCalendar = (function () {
     monthGrid: monthGrid,
     layerFilter: layerFilter,
     dayRecords: dayRecords,
+    todayTile: todayTile,
     tiles: tiles,
     pluginHref: pluginHref,
   };
