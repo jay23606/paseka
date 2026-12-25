@@ -329,6 +329,24 @@ impl Garden {
         let answer = self.0.call("summary_done", serde_json::to_vec(request))?;
         serde_json::from_slice(&answer).map_err(|_| self.0.malformed("not a SummaryDoneResponse"))
     }
+
+    /// C7 `card_take`: the next card of a person to check.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn card_take(&self, request: &c7::CardTakeRequest) -> Result<c7::CardTakeResponse, Error> {
+        let answer = self.0.call("card_take", serde_json::to_vec(request))?;
+        serde_json::from_slice(&answer).map_err(|_| self.0.malformed("not a CardTakeResponse"))
+    }
+
+    /// C7 `card_done`: what the check of one card found.
+    ///
+    /// # Errors
+    /// [`Error`].
+    pub fn card_done(&self, request: &c7::CardDoneRequest) -> Result<c7::CardDoneResponse, Error> {
+        let answer = self.0.call("card_done", serde_json::to_vec(request))?;
+        serde_json::from_slice(&answer).map_err(|_| self.0.malformed("not a CardDoneResponse"))
+    }
 }
 
 /// The archive's C10 `sync`, `health` and `list`, and the forest's `forest_put`.

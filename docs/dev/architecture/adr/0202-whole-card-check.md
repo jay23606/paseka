@@ -31,9 +31,11 @@ check that looks at the fields of a card and sees that they contradict each othe
    the country it is in agree. Every finding but a duplicate is then checked by a second call
    against the lines of the sources both facts came from, read from the archive around the time each
    was said: `confirmed` keeps the finding, `unsure` turns it into a contradiction the owner is
-   asked about, `refuted` drops it. A finding whose source cannot be read is `unsure`. The order is
+   asked about, `refuted` drops it. A finding neither of whose
+   sources can be read is `unsure`. The order is
    the owner first, then one window per person in turn. The route is the night's; the money is
-   a tenth of the run's budget (`CARD_SHARE`), the whole of it when no other stage spends it.
+   a tenth of the run's budget (`CARD_SHARE`) beside stages a and c; without them stages g and h
+   halve it, or the one selected has it whole.
 
 3. **What is applied** (`card_done`). The garden applies a finding by the code and the rules of the
    judge of ADR-0096: a duplicate is retracted in favour of the other fact, a superseded fact stays

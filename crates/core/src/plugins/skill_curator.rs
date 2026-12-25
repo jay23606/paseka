@@ -85,6 +85,7 @@ pub const PASEKA_TOOLS: [&str; 81] = [
     "core_prompt_propose",
     "core_prompt_restore",
     "core_prompt_set",
+    "garden_answer",
     "garden_error",
     "garden_propose",
     "garden_review",

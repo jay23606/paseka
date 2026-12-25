@@ -8,11 +8,13 @@
 //! or, with `--dry-run`, the same stages read only with estimates. A merge pass runs stage e alone
 //! with a report of its own.
 
+mod card;
 mod merge;
 mod queue;
 mod summary;
 mod tally;
 
+pub use card::Cards;
 pub use merge::{Pass, PassTotals, merge_pass};
 pub use summary::Summaries;
 pub use tally::{Reach, Skip, SourceCounts};
@@ -37,7 +39,7 @@ use crate::night::people;
 use crate::night::spend::{Budget, estimate_output, estimate_tokens};
 use crate::night::state::{self, Report};
 use crate::night::{
-    MAX_JUDGE_BATCH, MAX_SEED_BATCH, PACK_ANSWER_TOKENS, STATE, SUMMARY_SHARE, Settings,
+    CARD_SHARE, MAX_JUDGE_BATCH, MAX_SEED_BATCH, PACK_ANSWER_TOKENS, STATE, SUMMARY_SHARE, Settings,
 };
 use crate::wire::c4g::StopReason;
 use crate::wire::c7::{
@@ -75,6 +77,8 @@ pub enum Stage {
     DaySummary,
     /// `g`: the summaries of people (ADR-0078 section 2).
     PersonSummaries,
+    /// `h`: the check of whole cards of people (ADR-0202).
+    Cards,
 }
 
 impl Stage {
@@ -89,6 +93,7 @@ impl Stage {
             "e" => Some(Self::Merge),
             "f" => Some(Self::DaySummary),
             "g" => Some(Self::PersonSummaries),
+            "h" => Some(Self::Cards),
             _ => None,
         }
     }
@@ -104,6 +109,7 @@ impl Stage {
             Self::Merge => "e",
             Self::DaySummary => "f",
             Self::PersonSummaries => "g",
+            Self::Cards => "h",
         }
     }
 }
@@ -113,7 +119,7 @@ impl Stage {
 pub struct Options {
     /// Call no model and write nothing; print the estimates.
     pub dry_run: bool,
-    /// The stages to run; they run in the order f, b, a, c, d, e, g whatever the order given.
+    /// The stages to run; they run in the order f, b, a, c, d, e, h, g whatever the order given.
     pub stages: Vec<Stage>,
     /// Most calls stage c makes for its units.
     pub limit_sessions: Option<u64>,
@@ -278,6 +284,8 @@ pub struct Totals {
     pub merge_timeouts: u64,
     /// Stage g's counts; `None` when it did not run for real.
     pub summaries: Option<Summaries>,
+    /// Stage h's counts; `None` when it did not run for real.
+    pub cards: Option<Cards>,
     /// Calls to the garden, the archive or the gateway sent again after a `busy` answer or a
     /// lost connection.
     pub repeated: u64,
@@ -422,6 +430,9 @@ impl Totals {
                 "; the count of deferred facts could not be read: {why}"
             );
         }
+        if let Some(cards) = &self.cards {
+            line.push_str(&cards.segment());
+        }
         if let Some(summaries) = &self.summaries {
             line.push_str(&summaries.segment());
         }
@@ -492,6 +503,7 @@ impl Totals {
         total["dropped"] = self.dropped.into();
         total["repeated"] = self.repeated.into();
         total["budget"] = self.budget.as_ref().map(RunBudget::json).into();
+        total["cards"] = self.cards.as_ref().map(Cards::json).into();
         total["summaries"] = self.summaries.as_ref().map(Summaries::json).into();
         total["pulled"] = self.pulled.into();
         total["pull_error"] = self.pull_error.clone().into();
@@ -628,6 +640,8 @@ enum Spender {
     Merge,
     /// Stage g: `summary_budget`.
     Summary,
+    /// Stage h: `card_budget`.
+    Card,
 }
 
 impl Spender {
@@ -651,6 +665,8 @@ struct Night<'a> {
     merge_budget: Budget,
     /// Stage g's part of the run's budget, 0 until the start decides it.
     summary_budget: Budget,
+    /// Stage h's part of the run's budget, 0 until the start decides it.
+    card_budget: Budget,
     /// The budget the running stage's calls spend from.
     spender: Spender,
     /// The judge's counts not yet handed to the garden.
@@ -723,6 +739,7 @@ impl<'a> Night<'a> {
             judge_budget: Budget::new(settings.judge_max_usd),
             merge_budget: Budget::new(settings.judge_max_usd),
             summary_budget: Budget::new(0.0),
+            card_budget: Budget::new(0.0),
             spender: Spender::Extraction,
             judge_stats: JudgeCounts::default(),
             judge_model: None,
@@ -776,8 +793,8 @@ impl Night<'_> {
             return Stop::Failed(e);
         }
         let mut failures = false;
-        // A limit of the backlog, stage a or stage c ends the extraction, not the judges and stage
-        // g, which spend from money of their own: a history import cannot starve them (ADR-0096
+        // A limit of the backlog, stage a or stage c ends the extraction, not the judges and stages
+        // h and g, which spend from money of their own: a history import cannot starve them (ADR-0096
         // section 3). So does a failure of stage a or c (a gateway out of quota, say): the facts
         // it proposed before still get judged, and the run then reports the failure.
         let mut limited = None;
@@ -797,9 +814,13 @@ impl Night<'_> {
             Stage::History,
             Stage::Judge,
             Stage::Merge,
+            Stage::Cards,
             Stage::PersonSummaries,
         ] {
-            let last = matches!(stage, Stage::Judge | Stage::Merge | Stage::PersonSummaries);
+            let last = matches!(
+                stage,
+                Stage::Judge | Stage::Merge | Stage::Cards | Stage::PersonSummaries
+            );
             let extracts = matches!(stage, Stage::Seedbed | Stage::History);
             if !self.options.stages.contains(&stage) || (limited.is_some() && extracts) {
                 continue;
@@ -815,6 +836,8 @@ impl Night<'_> {
                 (Stage::Judge, true) => self.dry_judge(),
                 (Stage::Merge, false) => self.merge(),
                 (Stage::Merge, true) => self.dry_merge(),
+                (Stage::Cards, false) => self.cards(),
+                (Stage::Cards, true) => self.dry_cards(),
                 (Stage::PersonSummaries, false) => self.summaries(),
                 (Stage::PersonSummaries, true) => self.dry_summaries(),
                 (Stage::DaySummary, _) => continue,
@@ -885,20 +908,30 @@ impl Night<'_> {
         self.options.stages.contains(&Stage::PersonSummaries)
     }
 
-    /// Decides the run's budget when stage a, c or g is selected and splits it: beside stage a or c,
-    /// stage g gets [`SUMMARY_SHARE`] of it and they the rest; without them stage g gets it whole.
+    /// Whether stage h is selected.
+    fn checks_cards(&self) -> bool {
+        self.options.stages.contains(&Stage::Cards)
+    }
+
+    /// Decides the run's budget when stage a, c, g or h is selected and splits it: beside stage a or
+    /// c, stage g gets [`SUMMARY_SHARE`] and stage h [`CARD_SHARE`] of it and they the rest; without
+    /// them stages g and h halve it, or the one selected gets it whole.
     fn decide_budget(&mut self) {
-        if !self.summarizes() && !self.extracts() {
+        if !self.summarizes() && !self.extracts() && !self.checks_cards() {
             return;
         }
         let budget = RunBudget::decide(self.settings, self.started.cast_unsigned());
-        let share = match (self.summarizes(), self.extracts()) {
+        let part = |selected: bool, beside: bool, share: f64| match (selected, self.extracts()) {
             (false, _) => 0.0,
+            (true, true) => budget.usd * share,
+            (true, false) if beside => budget.usd / 2.0,
             (true, false) => budget.usd,
-            (true, true) => budget.usd * SUMMARY_SHARE,
         };
-        self.budget = Budget::new(budget.usd - share);
-        self.summary_budget = Budget::new(share);
+        let summaries = part(self.summarizes(), self.checks_cards(), SUMMARY_SHARE);
+        let cards = part(self.checks_cards(), self.summarizes(), CARD_SHARE);
+        self.budget = Budget::new(budget.usd - summaries - cards);
+        self.summary_budget = Budget::new(summaries);
+        self.card_budget = Budget::new(cards);
         self.totals.budget = Some(budget);
     }
 
@@ -1282,7 +1315,7 @@ impl Night<'_> {
                 }
                 Err(CallError::Timeout(e)) => {
                     match self.spender {
-                        Spender::Extraction | Spender::Summary => {}
+                        Spender::Extraction | Spender::Summary | Spender::Card => {}
                         Spender::Backlog | Spender::Judge => {
                             self.totals.judge_timeouts += 1;
                             self.judge_stats.timeouts += 1;
@@ -1344,12 +1377,12 @@ impl Night<'_> {
     }
 
     /// USD a call of the running stage has to be covered for before it starts: its `input`
-    /// estimated tokens and, in stage g and beside it in stages a and c, `answers` answers of
+    /// estimated tokens and, in stages g and h and beside them in stages a and c, `answers` answers of
     /// [`PACK_ANSWER_TOKENS`], at most `max_tokens` together.
     fn call_cost(&self, input: u64, answers: usize) -> f64 {
         let answered = match self.spender {
-            Spender::Summary => true,
-            Spender::Extraction => self.summarizes(),
+            Spender::Summary | Spender::Card => true,
+            Spender::Extraction => self.summarizes() || self.checks_cards(),
             Spender::Backlog | Spender::Judge | Spender::Merge => false,
         };
         let output = if answered {
@@ -1376,14 +1409,15 @@ impl Night<'_> {
             Spender::Judge => self.judge_budget.allows(usd),
             Spender::Merge => self.merge_budget.allows(usd),
             Spender::Summary => self.summary_budget.allows(usd),
+            Spender::Card => self.card_budget.allows(usd),
         }
     }
 
     /// Moves `usd` from the extraction's budget to the judge's, as far as the extraction has any
-    /// left: the two limits always add up to the same sum. Beside stage g what the calls in flight
-    /// reserved stays, since they would take it out of stage g's share.
+    /// left: the two limits always add up to the same sum. Beside stage g or h what the calls in
+    /// flight reserved stays, since they would take it out of their share.
     fn lend_judge(&mut self, usd: f64) {
-        let kept = if self.summarizes() {
+        let kept = if self.summarizes() || self.checks_cards() {
             self.budget.reserved
         } else {
             0.0
@@ -1440,6 +1474,12 @@ impl Night<'_> {
             Spender::Merge => {
                 self.merge_budget.charge(usd);
                 self.totals.merge_usd += usd;
+            }
+            Spender::Card => {
+                self.card_budget.charge(usd);
+                let counts = self.totals.cards.get_or_insert_default();
+                counts.calls += 1;
+                counts.usd += usd;
             }
             Spender::Summary => {
                 self.summary_budget.charge(usd);

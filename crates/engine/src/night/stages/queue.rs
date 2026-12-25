@@ -1952,6 +1952,15 @@ fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<
     out
 }
 
+/// The lines of the document `name` with their times, as [`lines_of`] reads them; `at` is the time
+/// of its entry.
+pub(super) fn dated_lines(text: &str, name: &str, at: Option<f64>) -> Vec<(Option<f64>, String)> {
+    lines_of(text, 0, "", at, name)
+        .into_iter()
+        .map(|m| (m.at, m.text))
+        .collect()
+}
+
 /// The time of the lines of the chat export `name` that give none: the start of the month or day
 /// the file is named for, unless a dated line of `lines` lies over a day outside it, which shows
 /// that the name is no period of the messages.

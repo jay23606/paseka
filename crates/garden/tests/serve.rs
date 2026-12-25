@@ -1036,6 +1036,40 @@ fn a_person_taken_with_their_facts_gets_a_summary_the_next_read_of_them_shows() 
     );
 }
 
+#[test]
+fn a_card_is_checked_and_its_question_asked_and_answered_over_the_socket() {
+    let scratch = Scratch::new();
+    let _daemon = start(&scratch);
+    let socket = scratch.socket();
+    decided(&socket, &owner_fact("Bob", "Bob sails on weekends."));
+    let wanted = json!({"min_facts": 1});
+    let take = || -> c7::CardTakeResponse {
+        serde_json::from_slice(&ok(&socket, "card_take", &wanted)).unwrap()
+    };
+    let bob = take().card.unwrap();
+    let fact = bob.facts[0].fact.fact_id.clone().unwrap();
+    let important = json!({"entity": bob.entity, "important": true});
+    ok(&socket, "person_important", &important);
+    let found = json!({"entity": bob.entity, "judge": "sample-model card-v1", "checked": [fact],
+        "findings": [{"fact": fact, "relation": "other_person", "note": "a namesake sails"}]});
+    let done: c7::CardDoneResponse =
+        serde_json::from_slice(&ok(&socket, "card_done", &found)).unwrap();
+    assert_eq!(take().card, None);
+    let asked = || -> c7::CardQuestionResponse {
+        serde_json::from_slice(&ok(&socket, "card_question", &json!({}))).unwrap()
+    };
+    let question = asked().question.unwrap();
+    assert_eq!(Some(question.question_id), done.outcomes[0].question_id);
+    assert_eq!(question.first.fact.fact, "Bob sails on weekends.");
+    let answer = json!({"question_id": question.question_id, "answer": "both"});
+    ok(&socket, "card_answer", &answer);
+    assert_eq!((asked().question, asked().open), (None, 0));
+    assert_eq!(
+        refused(post(&socket, "card_answer", &answer)),
+        (404, c7::ErrorCode::NotFound)
+    );
+}
+
 fn propose(socket: &Path, candidate: &Value) -> c7::ProposeResponse {
     serde_json::from_slice(&ok(socket, "propose", candidate)).unwrap()
 }

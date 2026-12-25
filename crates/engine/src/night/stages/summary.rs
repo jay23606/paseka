@@ -122,7 +122,7 @@ impl Night<'_> {
     }
 
     /// The date of the run's start.
-    fn today(&self) -> String {
+    pub(super) fn today(&self) -> String {
         #[allow(clippy::cast_precision_loss, reason = "a Unix time is far below 2^52")]
         let now = self.started as f64;
         date(now)

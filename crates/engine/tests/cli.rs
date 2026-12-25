@@ -1558,7 +1558,12 @@ fn the_garden_core_profile_ends_every_prompt_as_it_stands_and_an_owner_turn_carr
     assert_eq!(tools[5..15], GARDEN_LATER_TOOLS);
     assert_eq!(
         tools[15..],
-        ["garden_search", "garden_review", "garden_propose"]
+        [
+            "garden_search",
+            "garden_review",
+            "garden_answer",
+            "garden_propose"
+        ]
     );
 }
 

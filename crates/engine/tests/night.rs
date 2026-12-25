@@ -6071,3 +6071,179 @@ fn the_least_facts_of_a_summary_are_read_within_their_bounds() {
         assert!(why.contains("night.summary_min_facts"), "{bad}: {why}");
     }
 }
+
+/// A fact of Ada's card said at `said`, with the archive item it came from.
+fn on_card(id: &str, text: &str, said: f64, checked: bool) -> Value {
+    json!({"fact": {"fact": text, "entity": "p-ada", "valid_from": said,
+            "source_ref": "archive:chat-1", "score": 0, "fact_id": id},
+        "said_at": said, "checked": checked})
+}
+
+/// A rig whose garden offers Ada's card until it is handed over or left out, whose archive holds
+/// the chat its facts came from, and whose model answers a check with `found` and a check
+/// against the sources with `verdicts`.
+fn card_rig(found: &'static str, verdicts: &'static str) -> (Rig, Arc<Mutex<Vec<Value>>>) {
+    let rig = Rig::new(Vec::new(), Vec::new());
+    let done: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let seen = Arc::clone(&done);
+    rig.garden.respond(
+        "POST /v1/card_take",
+        Box::new(move |request| {
+            let take: c7::CardTakeRequest = serde_json::from_slice(&request.body).unwrap();
+            let skipped = take.skip.unwrap_or_default().contains(&"p-ada".to_owned());
+            if skipped || !seen.lock().unwrap().is_empty() {
+                return json_bytes(200, b"{}");
+            }
+            let mut home = on_card("f-riga", "Ada lives in Riga.", 1_676_107_800.0, true);
+            home["attribute"] = "home_city".into();
+            let card = json!({"entity": "p-ada", "name": "Ada", "aliases": [], "owner": false,
+                "important": true, "left": 0, "facts": [home,
+                    on_card("f-porto", "Ada lives in Porto.", 1_707_729_000.0, false),
+                    on_card("f-cat", "Ada has a cat.", 1_676_107_800.0, false),
+                    on_card("f-son", "Ada has a son.", 1_707_729_000.0, false)]});
+            json_bytes(200, json!({ "card": card }).to_string().as_bytes())
+        }),
+    );
+    let taken = Arc::clone(&done);
+    rig.garden.respond(
+        "POST /v1/card_done",
+        Box::new(move |request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let outcomes: Vec<Value> = body["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| match f["relation"].as_str().unwrap() {
+                    "supersedes" => json!({"fact": f["fact"], "applied": "superseded",
+                        "change_id": 1}),
+                    "contradiction" => json!({"fact": f["fact"], "applied": "contradiction",
+                        "change_id": 2, "question_id": 1}),
+                    "duplicate" => json!({"fact": f["fact"], "applied": "merged", "change_id": 3}),
+                    _ => json!({"fact": f["fact"], "applied": "not_applied", "question_id": 2}),
+                })
+                .collect();
+            taken.lock().unwrap().push(body);
+            json_bytes(200, json!({ "outcomes": outcomes }).to_string().as_bytes())
+        }),
+    );
+    rig.archive.respond(
+        "POST /v1/read",
+        Box::new(|request| {
+            let read: c10::ReadRequest = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(read.id, "chat-1");
+            let chat = concat!(
+                r#"{"id":1,"d":"2023-02-11T09:30:00","from":"Ada","t":"Home is Riga"}"#,
+                "\n",
+                r#"{"id":2,"d":"2024-02-12T09:10:00","from":"Ada","t":"Riga is over, now Porto"}"#,
+            );
+            let answer = json!({"bytes_b64": base64(chat.as_bytes()), "len": chat.len(),
+                "kind": "application/x-ndjson", "offset": 0, "entries": []});
+            json_bytes(200, answer.to_string().as_bytes())
+        }),
+    );
+    rig.gateway.respond(
+        "POST /v1/model/turn",
+        Box::new(move |request| {
+            let (system, _) = turn_texts(request);
+            if system == night::card_check::CARD_SYSTEM {
+                return streamed(found, 1_000);
+            }
+            assert_eq!(system, night::card_check::VERIFY_SYSTEM);
+            streamed(verdicts, 1_000)
+        }),
+    );
+    (rig, done)
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for three in bytes.chunks(3) {
+        let word = (0..3).fold(0u32, |w, i| {
+            w << 8 | u32::from(three.get(i).copied().unwrap_or(0))
+        });
+        for i in 0..4 {
+            let sign = SIGNS[(word >> (18 - 6 * i) & 63) as usize];
+            out.push(if i <= three.len() {
+                char::from(sign)
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// The prompt names the new facts first: Porto n0, the cat n1, the son n2 and Riga n3.
+const FOUND: &str = r#"{"findings":[
+    {"fact":"n0","other":"n3","relation":"supersedes","note":"moved"},
+    {"fact":"n1","other":"n0","relation":"contradiction","note":"no pets in Porto"},
+    {"fact":"n2","relation":"other_person","note":"a sister's son"},
+    {"fact":"n2","other":"n1","relation":"duplicate","note":"the same"}]}"#;
+
+#[test]
+fn stage_h_checks_a_card_against_the_sources_and_hands_over_what_stands() {
+    let (rig, done) = card_rig(
+        FOUND,
+        r#"{"verdicts":[{"id":"v0","verdict":"confirmed","note":"now Porto"},
+            {"id":"v1","verdict":"refuted"},{"id":"v2","verdict":"unsure"}]}"#,
+    );
+    let (stop, totals, path) = rig.run(&rig.settings(), &[Stage::Cards], None);
+    assert_eq!(stop, Stop::Done);
+    let done = done.lock().unwrap();
+    assert_eq!(done.len(), 1);
+    assert_eq!(done[0]["entity"], "p-ada");
+    assert_eq!(done[0]["judge"], "model-a card-v1");
+    assert_eq!(done[0]["checked"], json!(["f-porto", "f-cat", "f-son"]));
+    assert_eq!(
+        done[0]["findings"],
+        json!([
+            {"fact": "f-porto", "other": "f-riga", "relation": "supersedes", "note": "now Porto"},
+            {"fact": "f-son", "relation": "other_person", "note": "a sister's son"},
+            {"fact": "f-son", "other": "f-cat", "relation": "duplicate", "note": "the same"}
+        ])
+    );
+    let asked = prompts(&rig);
+    assert_eq!(asked.len(), 2);
+    let claim: Value = serde_json::from_str(asked[1].lines().nth(1).unwrap()).unwrap();
+    let source = claim["finding"]["first"]["source"].to_string();
+    assert!(
+        source.contains("2024-02-12 Ada: Riga is over, now Porto"),
+        "{source}"
+    );
+    let cards = totals.cards.as_ref().unwrap();
+    let counts = [
+        cards.checked,
+        cards.facts,
+        cards.refuted,
+        cards.merged,
+        cards.superseded,
+        cards.disputed,
+        cards.questions,
+        cards.left,
+        cards.calls,
+    ];
+    assert_eq!(counts, [1, 3, 1, 1, 1, 0, 1, 0, 2]);
+    assert_eq!(
+        report(&path.unwrap()).last().unwrap()["cards"]["superseded"],
+        1
+    );
+}
+
+#[test]
+fn a_card_without_a_readable_answer_or_money_waits_for_the_next_night() {
+    let (rig, done) = card_rig("I cannot tell.", "");
+    let (stop, totals, _) = rig.run(&rig.settings(), &[Stage::Cards], None);
+    let cards = totals.cards.unwrap();
+    assert_eq!((stop, cards.left, cards.calls), (Stop::Done, 1, 2));
+
+    let (poor, _) = card_rig(FOUND, "");
+    let settings = Settings {
+        max_usd: Some(0.001),
+        ..poor.settings()
+    };
+    let (stop, totals, _) = poor.run(&settings, &[Stage::Cards], None);
+    assert_eq!((stop, totals.cards.unwrap().calls), (Stop::SpendLimit, 0));
+    assert_eq!(done.lock().unwrap().len(), 0);
+}

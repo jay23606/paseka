@@ -1,5 +1,5 @@
 //! The `garden_search`, `garden_propose` and `garden_review` tools (ADR-0047 section 3c,
-//! ADR-0077, ADR-0096): the garden's C7 `search` with full facts and their provenance, C7
+//! ADR-0077, ADR-0096) and `garden_answer` (ADR-0202): the garden's C7 `search` with full facts and their provenance, C7
 //! `propose`, which writes the model's candidate into the seedbed as an unprocessed record for
 //! the night to decide, and C7 `reconcile_review` and `merge_review`, what the night's judges
 //! changed and merged on their own.
@@ -9,8 +9,8 @@ use serde_json::{Map, Value, json};
 
 use super::forget::garden_failure;
 use super::{
-    Args, Context, GARDEN_PROPOSE, GARDEN_REVIEW, GARDEN_SEARCH, Output, json_array, json_object,
-    json_str, object_schema,
+    Args, Context, GARDEN_ANSWER, GARDEN_PROPOSE, GARDEN_REVIEW, GARDEN_SEARCH, Output, json_array,
+    json_object, json_str, object_schema,
 };
 use crate::garden;
 use crate::policy::Origin;
@@ -246,7 +246,11 @@ const REVIEW_DESCRIPTION: &str = "List what the garden's night review changed on
     name), each with both names and entity ids, who merged them, the judge's reason and its \
     state. Use it when the owner asks what the garden changed or merged, or why a fact or a \
     person is gone or disputed. Do not report these on your own; the owner can have one \
-    reversed.";
+    reversed. With list questions: the one question the garden could not settle by itself and \
+    how many are open, about the owner or somebody close: two facts that contradict each other, \
+    or a fact that may be about somebody else. Read it when the owner asks what is unclear in \
+    the garden or has time for it; ask that one question in your own words, never several at \
+    once, and hand the answer over with garden_answer.";
 
 /// Most changes or merges of a review.
 const MAX_REVIEW: i64 = 50;
@@ -278,7 +282,16 @@ impl GardenReview {
                 }
                 self.merges(limit, before)
             }
-            Some(_) => Err("list must be changes or merges".into()),
+            Some("questions") => {
+                if ["entity", "relation", "open", "limit", "before"]
+                    .iter()
+                    .any(|name| args.present(name).is_some())
+                {
+                    return Err("questions come one at a time and take no filter".into());
+                }
+                self.question()
+            }
+            Some(_) => Err("list must be changes, merges or questions".into()),
         }
     }
 
@@ -332,6 +345,40 @@ impl GardenReview {
             json_array(found.changes.iter().map(change)),
             found.next,
         ))
+    }
+
+    /// The question to ask the owner next and the number open.
+    fn question(&self) -> Result<Output, String> {
+        let found = self
+            .garden
+            .card_question()
+            .map_err(|e| format!("the garden was not read: {}", garden_failure(&e)))?;
+        let mut fields = vec![
+            ("success", "true".to_owned()),
+            ("open", found.open.to_string()),
+        ];
+        if let Some(q) = &found.question {
+            let side = |f: &c7::CardFact| {
+                json_object(vec![
+                    ("fact", json_str(&f.fact.fact)),
+                    ("from", time(f.fact.valid_from)),
+                    ("said", time(f.said_at)),
+                    ("source_ref", json_str(&f.fact.source_ref)),
+                ])
+            };
+            let mut question = vec![
+                ("question", q.question_id.to_string()),
+                ("person", json_str(&q.name)),
+                ("kind", json_str(q.relation.as_str())),
+                ("why", json_str(&q.note)),
+                ("first", side(&q.first)),
+            ];
+            if let Some(second) = &q.second {
+                question.push(("second", side(second)));
+            }
+            fields.push(("next", json_object(question)));
+        }
+        Ok(Output::ok(json_object(fields)))
     }
 
     fn merges(&self, limit: Option<u64>, before: Option<u64>) -> Result<Output, String> {
@@ -393,8 +440,8 @@ impl super::Tool for GardenReview {
                 json!({
                     "list": {
                         "type": "string",
-                        "enum": ["changes", "merges"],
-                        "description": "What to list: the reviewer's changes to facts (default) or the entity merges."
+                        "enum": ["changes", "merges", "questions"],
+                        "description": "What to list: the reviewer's changes to facts (default), the entity merges, or the next question for the owner."
                     },
                     "entity": {
                         "type": "string",
@@ -422,6 +469,129 @@ impl super::Tool for GardenReview {
                     }
                 }),
                 &[],
+            ),
+            native: None,
+        }
+    }
+
+    fn run(&self, input: &Map<String, Value>, _ctx: Context<'_>) -> Output {
+        self.call(&Args(input)).unwrap_or_else(Output::error)
+    }
+}
+
+const ANSWER_DESCRIPTION: &str = "Hand the garden the owner's answer to the question \
+    garden_review with list questions gave, after the owner has answered it, never by your own \
+    guess. first or second: that fact holds and the other goes to history. both: the two can \
+    hold together, or a fact in doubt is about this person after all. move: the first fact is \
+    about somebody else, named in person. Nothing is deleted.";
+
+/// `garden_answer` over the garden of `garden`, in the owner's own turns only.
+pub struct GardenAnswer {
+    garden: garden::Client,
+    origin: Origin,
+}
+
+impl GardenAnswer {
+    /// The tool of a turn whose prompt has `origin`, over the garden of `garden`.
+    pub fn new(garden: garden::Client, origin: Origin) -> Self {
+        Self { garden, origin }
+    }
+
+    fn call(&self, args: &Args<'_>) -> Result<Output, String> {
+        if self.origin != Origin::TopLevelOwner {
+            return Err("only the owner's own turn answers the garden's questions".into());
+        }
+        let question_id = args
+            .opt_i64("question")?
+            .and_then(|id| u64::try_from(id).ok())
+            .filter(|&id| id > 0)
+            .ok_or("question must be the number garden_review gave")?;
+        let answer = match args.str("answer")? {
+            "first" => c7::CardAnswerKind::First,
+            "second" => c7::CardAnswerKind::Second,
+            "both" => c7::CardAnswerKind::Both,
+            "move" => c7::CardAnswerKind::Move,
+            _ => return Err("answer must be first, second, both or move".into()),
+        };
+        let person = args.opt_str("person")?.map(str::trim);
+        let into = match (answer, person.filter(|p| !p.is_empty())) {
+            (c7::CardAnswerKind::Move, Some(name)) => Some(self.into(name)?),
+            (c7::CardAnswerKind::Move, None) => {
+                return Err("move needs person, who the fact is about".into());
+            }
+            (_, Some(_)) => return Err("person goes with move alone".into()),
+            (_, None) => None,
+        };
+        let request = c7::CardAnswerRequest {
+            question_id,
+            answer,
+            into,
+        };
+        self.garden
+            .card_answer(&request)
+            .map_err(|e| format!("the answer was not recorded: {}", garden_failure(&e)))?;
+        Ok(Output::ok(json_object(vec![
+            ("success", "true".to_owned()),
+            ("question", question_id.to_string()),
+        ])))
+    }
+
+    /// The one person the garden knows for sure by `name`, else a new one of that name: a fact is
+    /// never moved to a namesake by a guess.
+    fn into(&self, name: &str) -> Result<c7::SplitInto, String> {
+        let request = c7::PeopleNamedRequest {
+            names: vec![name.to_owned()],
+        };
+        let known = self
+            .garden
+            .people_named(&request)
+            .map_err(|e| format!("the garden was not read: {}", garden_failure(&e)))?;
+        let (entity, name) = match known.answers.first() {
+            Some(c7::NamedPerson {
+                status: c7::NameStatus::Known,
+                person: Some(person),
+            }) => (Some(person.entity.clone()), None),
+            Some(c7::NamedPerson {
+                status: c7::NameStatus::Ambiguous,
+                ..
+            }) => {
+                return Err(format!(
+                    "the garden knows several people as {name:?}: ask the owner for the full name"
+                ));
+            }
+            _ => (None, Some(name.to_owned())),
+        };
+        Ok(c7::SplitInto {
+            entity,
+            name,
+            aliases: None,
+        })
+    }
+}
+
+impl super::Tool for GardenAnswer {
+    fn definition(&self) -> c4g::Tool {
+        c4g::Tool {
+            name: GARDEN_ANSWER.into(),
+            description: ANSWER_DESCRIPTION.into(),
+            input_schema: object_schema(
+                json!({
+                    "question": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The question's number."
+                    },
+                    "answer": {
+                        "type": "string",
+                        "enum": ["first", "second", "both", "move"],
+                        "description": "What the owner said."
+                    },
+                    "person": {
+                        "type": "string",
+                        "description": "With move: the name of the person the fact is about."
+                    }
+                }),
+                &["question", "answer"],
             ),
             native: None,
         }

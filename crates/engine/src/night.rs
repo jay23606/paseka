@@ -2,10 +2,12 @@
 //! garden's forget queue reaches (stage b), sorts the seedbed through the extraction model into
 //! the garden's edge (stage a), sorts the history of the configured archive sources unit by
 //! unit (stage c, ADR-0186), judges the new facts the garden hinted against their earlier ones
-//! (stage d, ADR-0096) and the pairs of entities that may be one (stage e, ADR-0178), and writes
-//! the due summaries of people (stage g). It is an owner-designed addition, not a port.
+//! (stage d, ADR-0096) and the pairs of entities that may be one (stage e, ADR-0178), checks whole
+//! cards of people for facts that do not fit together (stage h, ADR-0202) and writes the due
+//! summaries of people (stage g). It is an owner-designed addition, not a port.
 
 pub mod budget;
+pub mod card_check;
 pub mod client;
 pub mod extract;
 pub mod inventory;
@@ -38,12 +40,12 @@ pub const STATE: Setting = Setting {
     key: "night.state",
     env: "PASEKA_NIGHT_STATE",
 };
-/// Most USD stages a, c and g spend in one run; unset, [`budget::RunBudget`] decides.
+/// Most USD stages a, c, g and h spend in one run; unset, [`budget::RunBudget`] decides.
 pub const MAX_USD: Setting = Setting {
     key: "night.max_usd",
     env: "PASEKA_NIGHT_MAX_USD",
 };
-/// The share of the route's weekly subscription limit stages a, c and g spend in one run without
+/// The share of the route's weekly subscription limit stages a, c, g and h spend in one run without
 /// [`MAX_USD`].
 pub const WEEKLY_SHARE: Setting = Setting {
     key: "night.weekly_share",
@@ -118,7 +120,7 @@ pub const CONCURRENCY: Setting = Setting {
 
 /// Defaults of ADR-0078.
 pub const DEFAULT_ROUTE: &str = routes::SMALL;
-/// USD of stages a, c and g without [`MAX_USD`] and without a weekly limit.
+/// USD of stages a, c, g and h without [`MAX_USD`] and without a weekly limit.
 pub const DEFAULT_MAX_USD: f64 = 1.0;
 /// Default [`WEEKLY_SHARE`].
 pub const DEFAULT_WEEKLY_SHARE: f64 = 0.05;
@@ -191,6 +193,10 @@ pub const SUMMARY_SHARE: f64 = 0.1;
 /// about 250 facts, so that the owner, first in line and due after most nights, does not take
 /// the money of everyone behind.
 pub const MAX_SUMMARY_PROMPT_TOKENS: u64 = 12_000;
+/// The share of the run's budget set aside for stage h, as [`SUMMARY_SHARE`] is for stage g.
+pub const CARD_SHARE: f64 = 0.1;
+/// Most estimated input tokens of one check of a card, whatever [`MAX_PROMPT_TOKENS`] allows.
+pub const MAX_CARD_PROMPT_TOKENS: u64 = 16_000;
 /// Estimated judge input tokens the extraction sets aside from its budget for each fact the
 /// garden accepts, moved to the judge's budget (ADR-0186 section 8). Measured on one archive: a
 /// fact the judge was asked about cost 470 to 600 input tokens, and about two in three accepted
@@ -224,7 +230,7 @@ pub struct Settings {
     pub state: Option<PathBuf>,
     /// The route alias of every call.
     pub route: String,
-    /// The spend limit of stages a, c and g in USD, when the owner set one.
+    /// The spend limit of stages a, c, g and h in USD, when the owner set one.
     pub max_usd: Option<f64>,
     /// The share of the weekly limit they spend otherwise, above 0 and at most 1.
     pub weekly_share: f64,

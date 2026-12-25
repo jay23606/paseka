@@ -16,7 +16,7 @@ Placeholders. Fill them on the host only; never write a value into this reposito
 | `<ROUTE>` | The cheap route alias of the gateway the night calls; it must be in the gateway's config. |
 | `<PRICES>` | The USD prices per million tokens of `<ROUTE>`'s model: input, output, cache read, cache write. |
 | `<SOURCE>` | An archive source the history comes from: `dialogue` for the engine's own, or the name an import gave (`docs/dev/runbooks/memory-archive.md`). |
-| `<BUDGET>` | The USD stages a, c and g of one night may spend. |
+| `<BUDGET>` | The USD stages a, c, g and h of one night may spend. |
 
 The night needs the gateway (`qb.socket`), the garden (`garden.socket`, `docs/dev/runbooks/garden-service.md`)
 and, for the history, the archive (`memory.socket`, `docs/dev/runbooks/memory-archive.md`) running.
@@ -85,7 +85,7 @@ calendar events and other people's turns it left out of that source are.
 and system text stay out of the transcripts; a message is cut at `message_chars` (default 3,000).
 The keys `separator` and `roles` have no effect; a `paseka.toml` that sets them still loads.
 
-`max_usd` fixes the budget of stages a, c and g (section 6d). Without it a run spends `weekly_share` (default
+`max_usd` fixes the budget of stages a, c, g and h (section 6d). Without it a run spends `weekly_share` (default
 `"0.05"`) of the weekly limit of the subscriptions `<ROUTE>` runs on, at `<PRICES>` (ADR-0078
 section 6). That needs `api.qbd_bearer_file`, which `deploy/bootstrap.sh` sets in root mode, and the
 gateway's usage ledger with a line from before the weekly window opened. A week used under 5% gives
@@ -105,8 +105,9 @@ records and the calls they make, `c` the units of the history not yet sorted (`s
 messages and calls, each with `tokens_in`, `tokens_out` (taken as a quarter of the input) and `usd`;
 `d` the facts already hinted for the judge and its calls (ADR-0096), with no wait for the
 hints of new facts (section 6); `e` the pairs of entities
-one `merge_take` offers and the merge judge's calls over them (ADR-0178); `g` the people due a
-summary and the calls for them (section 6d).
+one `merge_take` offers and the merge judge's calls over them (ADR-0178); `h` the people whose card holds
+facts not checked yet and one check for each (section 6e); `g` the people due a summary and the
+calls for them (section 6d).
 Nothing is sent to the model and nothing is written, so the archive is asked for no pull: `c`
 counts the dialogue up to the archive's last pull. The sum of `usd` is what a full pass costs at
 `<PRICES>`; `--stage c --limit-sessions 20` estimates the first twenty calls only. The summary
@@ -143,7 +144,7 @@ the gateway lost before the answer are sent again, at most 6 tries within 31 s (
 the gateway error after `in <s> s`, with `after <n> tries` when the tries ran out; what was done
 before it stays done.
 
-`budget <y>` is what stages a, c and g could spend, while `usd <x>` counts the judges' calls too; a
+`budget <y>` is what stages a, c, g and h could spend, while `usd <x>` counts the judges' calls too; a
 run without any of the three names none. `<source>` is `max_usd`; `estimate, <n>% of the week used`;
 `last estimate of <date>` (UTC) when a login counts by its stored estimate; or
 `default: <reason>`, where the reason says what to repair: `api.qbd_bearer_file is not set`, qbd
@@ -155,6 +156,9 @@ deferred to the next night` follows: they are out of the garden until a later ni
 (section 6). `; the count of deferred facts could not be read: <error>` means the garden's `health`
 failed after the last stage: the run's work is done and its `<stop>` stands; read the count by hand
 (section 6).
+
+When stage h ran, `; cards checked <n> facts <n> refuted <n> merged <n> superseded <n> disputed <n>
+questions <n> left <n> calls <n> usd <x>` follows (section 6e).
 
 When stage g ran, `; summaries written <n> refused <n> left <n> calls <n> usd <x>` follows: the people
 whose summary the garden stored, refused and never got, and what the stage cost, part of `usd <x>`
@@ -215,14 +219,15 @@ last `total` line:
   candidates and their outcomes; `left` with `why` when its answer was malformed twice. A `left`
   unit does not stop the run: the night goes on with the next one, and the unit stays in the queue
   and is tried again on each later run.
+- `card`: a window of a person's card stage h checked, with counts only (section 6e).
 - `summary`: a call of stage g (section 6d).
 - `dropped` on a `seedbed` or `session` line: the candidates of its answer dropped for breaking
   their schema, each with `why`, `key` and `value` (a number or a short word such as
   an unknown kind, never the fact's text); the rest of the answer went on (ADR-0078 section 3).
-- `total`: the run's counts, `stop`, tokens and `usd`; `budget` holds the budget of stages a, c and
-  g in `usd` with its `source` (`max_usd`, `estimate`, `last estimate` or `default`) and that
+- `total`: the run's counts, `stop`, tokens and `usd`; `budget` holds the budget of stages a, c, g
+  and h in `usd` with its `source` (`max_usd`, `estimate`, `last estimate` or `default`) and that
   source's `used`, `date`, `reason` and `left_out` (`null` when none of them ran);
-  `summaries` holds stage g's `written`, `refused`, `left`, `calls` and `usd` (`null` without the
+  `cards` holds stage h's counts and `summaries` stage g's `written`, `refused`, `left`, `calls` and `usd` (`null` without the
   stage); `split` counts
   the batches split, `dropped` the candidates dropped for breaking their schema, `waiting` the
   units of the history that failed in this run and are tried again;
@@ -452,7 +457,7 @@ is offered again on the next night; a run never sends one pair twice, and the st
 take brings no pair the run has not sent.
 
 The stage spends from a budget of its own, `night.judge_max_usd` again (default 0.5 USD), apart
-from stage d's and from the budget of stages a, c and g: neither judge can starve the other, and both
+from stage d's and from the budget of stages a, c, g and h: neither judge can starve the other, and both
 run after stage a or c met their limit. A run with `--stage e` merges only.
 
 The run report has one `merge` line per call with counts only, no names, ids or reasons:
@@ -558,8 +563,39 @@ be read at all reads `outcome` `left` with `why`, and so does the line of people
 fits a prompt, for whom no call is made.
 
 Roll back: to keep the timer's runs without the stage, name the others in a drop-in of the unit
-(`ExecStart=` with `--stage f,b,a,c,d,e`). A stored summary is replaced when its person's facts
+(`ExecStart=` with `--stage f,b,a,c,d,e,h`). A stored summary is replaced when its person's facts
 change.
+
+## 6e. Stage h: the check of whole cards
+
+Stage h (ADR-0202) runs after the judges and before the summaries. It takes one person's card at a
+time (`card_take`): the owner, the people marked important, then everyone with at least
+`night.summary_min_facts` facts, as long as the card holds facts no check has read. The model sees
+those and every fact with an attribute, and names duplicates, facts a later one replaced, pairs that
+cannot both hold and facts about somebody else. All but the duplicates are then checked against the
+lines of the sources, read from the archive. `card_done` applies what stands by the rules of the
+judge: nothing is deleted, `reconcile_review` lists each change and `reconcile_undo` reverses it.
+
+What the sources do not settle marks both facts `disputed`, and about the owner and important people
+it is a question. The secretary reads one at a time with `garden_review` and `list` `questions` and
+hands the owner's answer over with `garden_answer`.
+
+Its money is a tenth of the run's budget, set aside as stage g's is; one selected alone has the
+whole budget, both without stages a and c half each. A large card is read in windows, one per person
+in turn, over as many nights as it takes. To read the cards of a filled garden at once, first make a
+copy of the store, then give the stage a run of its own:
+
+```sh
+PASEKA_NIGHT_STATE=<STATE_HOME>/paseka/night ~/.local/bin/paseka-engine night --stage h --dry-run
+PASEKA_NIGHT_MAX_USD=<BUDGET> PASEKA_NIGHT_STATE=<STATE_HOME>/paseka/night \
+  ~/.local/bin/paseka-engine night --stage h
+```
+
+Expected: the dry run prints one line, stage `h`, with the people due in `items` and one check for
+each, without what the sources cost; the run's last line holds `cards checked <n>`.
+
+Roll back: `reconcile_undo` with a `change_id` of `reconcile_review`; to keep the timer's runs
+without the stage, name the others in a drop-in of the unit (`--stage f,b,a,c,d,e,g`).
 
 ## 7. The first full pass over an imported history
 
