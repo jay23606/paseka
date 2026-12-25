@@ -9,10 +9,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, block, makeDocument, webView } from './dom.mjs';
 
 const dir = process.argv[2];
-const WEB_VIEW = JSON.parse(fs.readFileSync(path.join(dir, '../../../../plugins/activity/views/web.json'), 'utf8'));
+const WEB_VIEW = webView(dir, 'activity');
 const ACTIVITY = { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts, weight.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: [], writes: [] };
 const GARMIN = { name: 'garmin', version: '0.3.0', class: 'connector', enabled: false, title: 'Garmin', summary: 'Steps.', has_program: true, tabs: ['settings'], settings_count: 0, reads: [], writes: [] };
 const CONNECTED = { name: 'garmin', title: 'Garmin', capabilities: ['source'], secret: 'GARMIN_API_KEY', state: 'connected', observed: 'ok' };
@@ -95,13 +95,12 @@ vm.createContext(sandbox);
 
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 const main = document.getElementById('main');
-function block(id) { return main.all().find(function (e) { return e.getAttribute('id') === 'c-' + id; }) || null; }
 
 for (const name of ['i18n.js', 'views.js', 'calendar.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(dir, name), 'utf8'), sandbox, { filename: name });
 await settle();
 
 function foot() {
-  const b = block('week');
+  const b = block(main, 'week');
   const table = b ? b.querySelector('table.matrix') : null;
   const f = table ? table.querySelector('tfoot') : null;
   return f ? f.querySelectorAll('tr').map(function (tr) { return { head: tr.querySelector('th'), cells: tr.querySelectorAll('td') }; }) : null;
@@ -128,7 +127,7 @@ check(WEB_VIEW.components.some(function (c) { return c.type === 'matrix' && c.ar
 
 // A day of the table makes it the page's day: the blocks are asked again for it.
 {
-  const b = block('week');
+  const b = block(main, 'week');
   const picks = b ? b.querySelectorAll('button.matrix-pick') : [];
   check(picks.length === 4, 'a button per day, got ' + picks.length);
   if (picks.length === 4) {

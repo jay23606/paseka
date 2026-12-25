@@ -3,18 +3,15 @@
 // its average, and an opened meal; an unknown value a dash, a sum that lacks a part marked, a known zero 0.
 // usage: node nutrition_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 
-import { openClient, plugin, runTests, withAttr } from './dom.mjs';
+import { block, openClient, plugin, runTests, stat, texts, webView } from './dom.mjs';
 
 const TODAY = '2030-01-15';
-const VIEW = JSON.parse(fs.readFileSync(path.join(process.argv[2], '../../../../plugins/nutrition/views/web.json'), 'utf8'));
+const VIEW = webView(process.argv[2], 'nutrition');
 const KEYS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'sat_fat_g', 'free_sugar_g', 'fibre_g', 'caffeine_mg', 'salt_g'];
 const NOTE = 'not complete: some items have no value';
 const PARTIAL = 'the sum is not complete: some values are not known';
 
-const stat = function (value, unit, target, state, note) { return Object.assign({ value, unit, target: target || null, state: state || 'unknown' }, note ? { note } : {}); };
 const valued = function (list) { return Object.fromEntries(KEYS.map(function (k, i) { return [k, list[i]]; })); };
 // Totals as the plugin answers them; the keys of `partial` lack a part.
 const totals = function (list, partial) {
@@ -23,11 +20,11 @@ const totals = function (list, partial) {
 const DAY = {
   day: TODAY,
   stats: {
-    energy_kcal: stat(2400, 'kcal', { min: 1900, max: 2200 }, 'over'), protein_g: stat(80, 'g', { min: 110 }, 'under'),
-    fat_g: stat(37.5, 'g', { min: 30, max: 60 }, 'met'), carbs_g: stat(98, 'g'),
-    sat_fat_g: stat(12, 'g'), sat_fat_share: stat(4.5, '%', { max: 10 }, 'met'),
-    free_sugar_g: stat(0, 'g'), free_sugar_share: stat(0, '%', { max: 10 }, 'met'),
-    fibre_g: stat(7, 'g', { min: 30 }, 'under'), caffeine_mg: stat(80, 'mg', null, 'unknown', NOTE), salt_g: stat(null, 'g'),
+    energy_kcal: stat(2400, 'kcal', 'over', { min: 1900, max: 2200 }), protein_g: stat(80, 'g', 'under', { min: 110 }),
+    fat_g: stat(37.5, 'g', 'met', { min: 30, max: 60 }), carbs_g: stat(98, 'g'),
+    sat_fat_g: stat(12, 'g'), sat_fat_share: stat(4.5, '%', 'met', { max: 10 }),
+    free_sugar_g: stat(0, 'g'), free_sugar_share: stat(0, '%', 'met', { max: 10 }),
+    fibre_g: stat(7, 'g', 'under', { min: 30 }), caffeine_mg: stat(80, 'mg', 'unknown', null, NOTE), salt_g: stat(null, 'g'),
   },
   meals: [
     { meal_id: 1, local_at: TODAY + ' 09:00', words: 'moon porridge and a comet coffee', totals: totals([400, 12, 9, 60, 3, 0, 6, 80, null], ['caffeine_mg']),
@@ -57,23 +54,20 @@ async function open() {
     '/api/bootstrap': { session: { language: 'en', version: 'test' }, settings: { today: TODAY }, plugins: [nutrition] },
     '/api/settings': { today: TODAY }, '/api/plugins': [nutrition], '/api/plugins/nutrition/view/web': VIEW,
   };
-  const client = await openClient(process.argv[2], '#/tab/nutrition', function (method, target, body) {
+  return openClient(process.argv[2], '#/tab/nutrition', function (method, target, body) {
     if (target === '/api/plugins/nutrition/calls') return { body: { results: body.calls.map(function (c) { return { status: 200, body: ANSWERS[c.tool] }; }) } };
     const one = target.split('/api/plugins/nutrition/call/')[1];
     return { body: one ? ANSWERS[one] : answers[target] };
   });
-  client.block = function (id) { return withAttr(client.main, 'id', 'c-' + id)[0]; };
-  return client;
 }
-const texts = function (els) { return els.map(function (e) { return e.textContent; }); };
 
 const tests = {
   async 'the day shows all nine values at once, each with its goal, and says that the caffeine is not complete'() {
-    const day = (await open()).block('day');
+    const day = block((await open()).main, 'day');
     assert.equal(day.querySelector('p.sum-main').textContent, '2,400 kcal · protein 80 g');
     assert.equal(day.querySelector('p.sum-goals').textContent, 'Energy: target 1,900–2,200 kcal · Protein: target from 110 g');
     assert.deepEqual(day.querySelector('p.sum-rest').children.map(function (part) {
-      return part.children.map(function (c) { return c.textContent; }).join('|');
+      return texts(part.children).join('|');
     }), [
       'Fat |37.5| g|target 30–60 g', 'Carbs |98| g',
       'Saturated fat |12| g', 'Saturated fat |4.5| %|target up to 10 %',
@@ -84,7 +78,7 @@ const tests = {
   },
 
   async 'the week has all nine values of each day and an average with a dash for the salt nobody knows'() {
-    const week = (await open()).block('week');
+    const week = block((await open()).main, 'week');
     week.querySelector('button.matrix-more').click();
     assert.deepEqual(texts(week.querySelector('thead').querySelectorAll('th')), ['Day', 'Energy kcal', 'Protein g', 'Fat g', 'Carbs g',
       'Saturated fat g', 'Saturated fat % of energy', 'Free sugar g', 'Free sugar % of energy', 'Fibre g', 'Caffeine mg', 'Salt g']);
@@ -101,7 +95,7 @@ const tests = {
   },
 
   async 'the line about sums that are not complete stands under the week only while its table shows one'() {
-    const week = (await open()).block('week');
+    const week = block((await open()).main, 'week');
     const line = function () { return week.querySelector('p.partial-line'); };
     assert.equal(line().hidden, true);
     week.querySelector('button.matrix-more').click();
@@ -110,7 +104,7 @@ const tests = {
   },
 
   async 'a meal opens to all nine values of its own and of each item, the unknown ones a dash'() {
-    const [porridge, soup] = (await open()).block('meals').querySelectorAll('details.rec-details');
+    const [porridge, soup] = block((await open()).main, 'meals').querySelectorAll('details.rec-details');
     const head = ['Energy 400 kcal', 'Protein 12 g', 'Fat 9 g', 'Carbs 60 g'];
     assert.deepEqual(texts(porridge.querySelector('summary').querySelectorAll('span.kv')), head);
     assert.deepEqual(texts(porridge.querySelector('p.rec-rest').querySelectorAll('span.kv')),

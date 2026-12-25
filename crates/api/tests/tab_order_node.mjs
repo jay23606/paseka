@@ -9,14 +9,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, block, makeDocument, stat, webView } from './dom.mjs';
 
 const dir = process.argv[2];
-const views = function (name) { return JSON.parse(fs.readFileSync(path.join(dir, '../../../../plugins/' + name + '/views/web.json'), 'utf8')); };
 const NUTRITION = { name: 'nutrition', version: '0.5.0', class: 'product', enabled: true, title: 'Nutrition', summary: 'Meals.', has_program: true, tabs: ['web'], settings_count: 0, reads: [], writes: [] };
 const FINANCES = { name: 'finances', version: '0.3.0', class: 'product', enabled: true, title: 'Finances', summary: 'Money.', has_program: true, tabs: ['web'], settings_count: 0, reads: [], writes: [] };
 
-const stat = function (value, unit, state, target) { return { value: value, unit: unit, state: state, target: target || null }; };
 const DAY = {
   day: '2030-01-15',
   stats: {
@@ -60,8 +58,8 @@ const routes = {
   'GET /api/settings': function () { return { body: { today: '2030-01-15' } }; },
   'GET /api/plugins': function () { return { body: [NUTRITION, FINANCES] }; },
   'GET /api/connectors': function () { return { body: [] }; },
-  'GET /api/plugins/nutrition/view/web': function () { return { body: views('nutrition') }; },
-  'GET /api/plugins/finances/view/web': function () { return { body: views('finances') }; },
+  'GET /api/plugins/nutrition/view/web': function () { return { body: webView(dir, 'nutrition') }; },
+  'GET /api/plugins/finances/view/web': function () { return { body: webView(dir, 'finances') }; },
 };
 ['nutrition', 'finances'].forEach(function (p) {
   routes['POST /api/plugins/' + p + '/calls'] = function (body) { return { body: { results: body.calls.map(function (c) { return { status: 200, body: ANSWERS[c.tool] || {} }; }) } }; };
@@ -107,7 +105,6 @@ vm.createContext(sandbox);
 async function settle() { for (let i = 0; i < 30; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function go(hash) { sandbox.location.hash = hash; (listeners.hashchange || []).forEach(function (fn) { fn({}); }); await settle(); }
 const main = document.getElementById('main');
-function block(id) { return main.all().find(function (e) { return e.getAttribute('id') === 'c-' + id; }) || null; }
 function headCells(b) { const t = b.querySelector('table.matrix'); const head = t ? t.querySelector('thead') : null; return head ? head.querySelectorAll('th') : []; }
 function outParts(b) { return b.querySelectorAll('span.sum-part').filter(function (p) { return p.classList.contains('is-out'); }).map(function (p) { return p.textContent; }); }
 
@@ -119,14 +116,14 @@ await settle();
   const ids = main.all().map(function (e) { return e.getAttribute('id'); }).filter(function (id) { return id && /^c-[a-z_-]+$/.test(id); });
   const order = ['c-day', 'c-meals', 'c-week', 'c-waiting'].map(function (id) { return ids.indexOf(id); });
   check(order.every(function (i, k) { return i >= 0 && (k === 0 || i > order[k - 1]); }), 'the day, its meals, the week, then the questions, got ' + ids.join(' '));
-  check(block('catalogue') === null && block('month') === null && block('weight') === null, 'no catalogue, no 30-day chart and no weight');
+  check(block(main, 'catalogue') === null && block(main, 'month') === null && block(main, 'weight') === null, 'no catalogue, no 30-day chart and no weight');
   check(main.querySelector('section.blk-sources') === null, 'no block "Sources" on the tab');
 }
 
 // The summary: energy and protein on one large line, the rest small; red only what is out of its target, and an
 // under of today, still running, is not red.
 {
-  const b = block('day');
+  const b = block(main, 'day');
   check(b !== null && b.classList.contains('comp-summary'), 'a summary block');
   if (b) {
     const big = b.querySelector('p.sum-main');
@@ -143,7 +140,7 @@ await settle();
   const asked = requests.filter(function (r) { return /nutrition\/calls?/.test(r.key); }).flatMap(function (r) { return r.body && r.body.calls ? r.body.calls : [{ tool: r.key.split('/').pop(), args: r.body }]; })
     .filter(function (c) { return c.tool === 'nutrition_period'; });
   check(asked.length === 1 && asked[0].args.week === true && asked[0].args.to === '2030-01-15' && asked[0].args.days === undefined, 'the week is asked as the week of the shown day, got ' + JSON.stringify(asked));
-  const b = block('week');
+  const b = block(main, 'week');
   check(b !== null, 'a week table');
   if (b) {
     const head = headCells(b);
@@ -163,17 +160,17 @@ await settle();
 
 // A past day: its under is finished and red.
 {
-  const pick = block('week').querySelectorAll('button.matrix-pick')[0];
+  const pick = block(main, 'week').querySelectorAll('button.matrix-pick')[0];
   pick.click();
   await settle();
-  const out = outParts(block('day'));
+  const out = outParts(block(main, 'day'));
   check(out.some(function (p) { return p.indexOf('protein') === 0; }) && out.some(function (p) { return p.indexOf('Fibre') === 0; }), 'a past day\'s under is red, got ' + JSON.stringify(out));
 }
 
 // Finances: the months table heads its first column "Month" and shows the categories with money and the total.
 await go('#/tab/finances');
 {
-  const b = block('months');
+  const b = block(main, 'months');
   check(b !== null && b.classList.contains('is-folded'), 'the months table, folded');
   if (b) {
     const head = headCells(b).map(function (th) { return th.textContent; });

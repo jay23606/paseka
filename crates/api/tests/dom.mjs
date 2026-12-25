@@ -86,6 +86,18 @@ export function makeDocument() {
 // The elements under `root` whose attribute `k` is `v`.
 export function withAttr(root, k, v) { return root.all().filter(function (e) { return e.getAttribute(k) === v; }); }
 
+// The component `id` of a plugin's page under `main`, null when it is not drawn.
+export function block(main, id) { return withAttr(main, 'id', 'c-' + id)[0] || null; }
+
+// The text of each of `nodes`.
+export function texts(nodes) { return nodes.map(function (n) { return n.textContent; }); }
+
+// The real web view of the package `name`, found from the client's files in `dir`.
+export function webView(dir, name) { return JSON.parse(fs.readFileSync(path.join(dir, '../../../../plugins/' + name + '/views/web.json'), 'utf8')); }
+
+// A C12 `Stat`.
+export function stat(value, unit, state = 'unknown', target = null, note) { return { value, unit, state, target, note }; }
+
 // The API's answer that refuses a request.
 export function refusal(status, code, message) { return { status, body: { refusal: { code, message } } }; }
 
