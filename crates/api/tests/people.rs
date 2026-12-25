@@ -6,13 +6,11 @@
 
 mod common;
 
-use std::io::Read as _;
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::thread;
 
 use common::bed::{
     Bed, Received, asked, bed_of, bed_with, body, fake_daemon, request, send, sign_in,
+    silent_daemon,
 };
 use serde_json::{Value, json};
 
@@ -219,16 +217,7 @@ fn a_garden_that_does_not_answer_is_unavailable_on_every_route() {
     let (bed, socket, cookie) = bed_without_a_garden();
     refused_everywhere(&bed, &cookie, 503, "unavailable");
 
-    let listener = UnixListener::bind(&socket).unwrap();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            // The request is read whole first: closing over unread bytes resets the connection.
-            let mut stream = stream.unwrap();
-            let mut piece = [0; 4096];
-            let read = stream.read(&mut piece).unwrap();
-            assert!(read > 0);
-        }
-    });
+    silent_daemon(&socket);
     refused_everywhere(&bed, &cookie, 503, "unavailable");
 }
 

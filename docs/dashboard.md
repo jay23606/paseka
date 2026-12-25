@@ -78,10 +78,16 @@ lower; it is green once the goal is met and never amber, because the day still r
 there is no bar, without a value yet a dash; a tile opens its plugin's page.
 
 Below on the left is the calendar's table of the last 7 days, whatever week and layers the calendar
-is set to show, and under it "Waiting for you"; on the right are today's meetings (nothing fills them
-yet) and your goals. A narrower window has "Waiting for you" above the table and the meetings and goals
-below it, on a phone all in one column. What cannot be read says so in its own block, and the rest of
-the page stays.
+is set to show, and under it "Waiting for you"; on the right are today's meetings and your goals. A
+narrower window has "Waiting for you" above the table and the meetings and goals below it, on a phone
+all in one column. What cannot be read says so in its own block, and the rest of the page stays.
+
+Today's meetings come from your connected calendar, read each time Today opens; the rest of the page does
+not wait for them. All-day meetings come first and say so, the others show their start and end; one that
+began before today or goes on after it says so, a time of another day with its date. A meeting shows its
+title, or "No title", and its place, both as plain text. When the calendar has more than are listed, the
+block says so. "No meetings today" is said only of a calendar that was read. One that is not connected has
+a link to Settings → Connectors, and one that could not be read shows why with a button to try again.
 
 The numbers come from the plugins: each plugin that keeps days answers, per day and per layer, met,
 missed or no data, the goal of that day and two or three lines (the "plugin's days", ADR-0187).
@@ -137,7 +143,8 @@ calories, protein, fat and carbs).
 
 The core prompts are edited in Settings → "Assistant settings", behind the warning: they are kept
 in a store with the history of versions, the web edits them, and the assistant can only propose a
-change (ADR-0138); a proposal waits on Today with the questions.
+change (ADR-0138); a proposal waits on Today with the questions, and Today says when the proposals cannot
+be read.
 A past day's page (from the calendar) shows its summary: what happened to you that day from your
 mail, chats and the plugins' data, its events with their sources and its people, written at night
 or on the day's first opening and then kept (ADR-0188).

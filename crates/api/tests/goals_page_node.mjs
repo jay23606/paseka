@@ -251,7 +251,7 @@ const tests = {
     await c.go('#/goals');
     assert.ok(seen().includes('The goals did not load: the synthetic store is busy') && !seen().includes(NONE), seen());
     failing = 'cut';
-    c.main.querySelector('div.aims-failed').querySelector('button').click();
+    c.main.querySelector('div.read-failed').querySelector('button').click();
     await c.settle();
     assert.ok(seen().includes('older goals are not shown') && !seen().includes(NONE) && !seen().includes('did not load'), seen());
     const some = await open(GOALS().slice(0, 1));

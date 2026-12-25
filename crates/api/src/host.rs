@@ -21,7 +21,7 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     /// `unknown_plugin`, `off`, `unknown_tool`, `face`, `invalid`, `not_found`, `unavailable`,
-    /// `internal`, or the garden's own C7 code.
+    /// `busy`, `internal`, or the garden's own C7 code.
     pub code: String,
     /// Its words.
     pub message: String,

@@ -90,6 +90,7 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 | `GET /api/goals`, `GET /api/goals/<id>` | `aims_heads` with the query's `state` when given, `aim_get` (ADR-0189 section 3); an `<id>` that is not a positive whole number is `404` `not_found` without asking the host |
 | `POST /api/goals/<id>/state` | `aim_state`, the body `{"state": "done" \| "rejected", "reason"?}` |
 | `POST /api/goals/<id>/edit` | `aim_edit`, the body exactly one of `gist`, `due` and `next_step` (`{text, owner}`), and `reason`?; `due` and `next_step` may be `null` for none. The cause of both changes is the actor `owner`, with a fixed reason when the body gives none; any other body is `400` `invalid` without asking the host |
+| `GET /api/days/<day>/meetings` | the engine's C6 `day_meetings` for the date `<day>` (ADR-0194 section 3), checked against C6 and passed on unchanged |
 | `GET /api/people` | the garden's C7 `people` with the query's `q`, `limit` and `offset` when given |
 | `GET /api/people/<id>` | C7 `person`, the owner's own card included |
 | `GET /api/people/<id>/facts` | C7 `person_facts` with the query's `part` (`current`, `past` or `upcoming`), and `limit` and `offset` when given |
@@ -117,6 +118,10 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   Without asking the garden, a `limit` or `offset` that is no whole number, a `q` that does not
   decode to UTF-8, a missing or unknown `part` and any other body are `400` `invalid`, an `<id>`
   that is empty or does not decode `404` `not_found`.
+- The day's meetings without `engine.c6_socket` are `404` `not_configured`; an engine that does not
+  answer or has no `day_meetings` is `503` `unavailable`, an answer that is not C6 `502` `internal`, a
+  `<day>` that is not `YYYY-MM-DD` `400` `invalid` without asking the engine. At most two are read at
+  once, so a slow calendar leaves connections for the other requests; one more is `503` `busy`.
 - "Done today" and "next" come from the hive's board when `[hive_mcp]` names the hive (section
   8). Without a hive `GET /api/home` says so (`"done": null, "done_reason": "not_available"`)
   and the page leaves the block out instead of an empty list that would read as "nothing done";
