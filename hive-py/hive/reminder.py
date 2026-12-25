@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import api, store
 
-DEFAULTS = {'unclaimed_s': 180, 'claim_silence_s': 300, 'retry_s': 60, 'max_attempts': 20, 'notify_timeout_s': 120}
+DEFAULTS = {'unclaimed_s': 180, 'claim_silence_s': 300, 'retry_s': 60, 'max_attempts': 20, 'notify_timeout_s': 90}
 # A pass of the fallback starts no further send once its sends took this long, or notify_timeout_s if that is less.
 PASS_S = 20
 DUE_NOTE = ('A reminder is due: tell the owner `text`. First claim it with `hive.py reminder claim CARD`, then send it as '

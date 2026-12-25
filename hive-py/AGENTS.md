@@ -227,6 +227,8 @@ card's move to `blocked` with `wait_reason` `reminder`, the event `reminder_due`
   tg_config]` with the text on stdin; once delivered the secretary gets a `reminder_fallback` event naming the text,
   why, and the receipt. The tick holds the dispatcher's lock meanwhile, so a pass starts no further send once its sends
   took `reminder.PASS_S` (20 s, or `notify_timeout_s` if less); the next tick goes on, the least tried reminders first.
+- `notify_timeout_s` (90) stays below `hive_mcp.timeout` of `paseka.toml` (120), so that a verb called through the tools
+  server records its send before the server ends it; `paseka doctor` warns when it does not.
 - Delivered means a receipt with a message id: the row keeps who sent what and the receipt, the card is `done` with the
   text as its result, and no `task_result` is written. A failed send (any non-zero exit, a timeout after
   `notify_timeout_s`, exit 0 without a receipt) keeps the state, counts an attempt and is retried by the fallback after
