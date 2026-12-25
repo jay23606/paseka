@@ -1,8 +1,9 @@
-//! The people of the garden (C7 `people` and `person_important`, ADR-0178 section 10): a page of
-//! the live person entities with the facts a reader of the owner's sees about each, and the
-//! owner's mark `important`. A mark stays on the entity it was set on, and a person is important
-//! when they or an entity merged into them carry one, so a merge keeps it and an undo gives it
-//! back to the side that had it.
+//! The people of the garden (C7 `people`, `people_named`, `people_now` and `person_important`,
+//! ADR-0178 section 10): a page of the live person entities with the facts a reader of the
+//! owner's sees about each, who a name or a stored id is now, and the owner's mark `important`.
+//! A mark stays on the entity it was set on, and a person is important when they or an entity
+//! merged into them carry one, so a merge keeps it and an undo gives it back to the side that had
+//! it.
 
 use rusqlite::{Connection, params};
 use serde_json::Value;
@@ -10,6 +11,7 @@ use serde_json::Value;
 use crate::api::{ApiError, as_f64, json_len};
 use crate::dated::clip;
 use crate::decisions::{self, DecisionKind, important_payload};
+use crate::edge::Names;
 use crate::model::{Entity, EntityId, EntityKind, UnixTime};
 use crate::store::{self, HOLDS, JUDGED, Store, StoreError, norm};
 use crate::summary;
@@ -19,6 +21,10 @@ use crate::wire::c7;
 const PAGE: i64 = 50;
 /// The most entries of one page.
 pub const MAX_PAGE: i64 = 200;
+/// The most names of one `people_named`.
+pub const MAX_NAMES: usize = 50;
+/// The most ids of one `people_now`.
+pub const MAX_IDS: usize = 200;
 /// The most bytes of one answer.
 pub const MAX_PAGE_BYTES: usize = 512 * 1024;
 /// The most bytes of a person without aliases; a longer name is cut.
@@ -117,6 +123,96 @@ pub fn people(
         people,
         total,
     })
+}
+
+/// Who each of `names` is, in order: the one live person [`Names::equal`] finds for it. Every
+/// person's name is cut when the answer would take more than [`MAX_PAGE_BYTES`].
+///
+/// # Errors
+///
+/// Failures of the store.
+pub(crate) fn named(store: &Store, names: &[String]) -> Result<c7::PeopleNamedResponse, ApiError> {
+    let mut people = Names::new(store, Some(EntityKind::Person));
+    let mut answers = Vec::with_capacity(names.len());
+    for name in names {
+        let found = if name.trim().is_empty() {
+            Vec::new()
+        } else {
+            people.equal(name)?
+        };
+        let (status, person) = match found.as_slice() {
+            [] => (c7::NameStatus::Unknown, None),
+            [one] => {
+                let person = c7::PersonRef {
+                    entity: one.id.0.clone(),
+                    name: one.name.clone(),
+                    owner: one.id.0 == store::OWNER,
+                };
+                (c7::NameStatus::Known, Some(person))
+            }
+            _ => (c7::NameStatus::Ambiguous, None),
+        };
+        answers.push(c7::NamedPerson { status, person });
+    }
+    let mut out = c7::PeopleNamedResponse { answers };
+    if json_len(serde_json::to_vec(&out))? > MAX_PAGE_BYTES {
+        for person in out.answers.iter_mut().filter_map(|a| a.person.as_mut()) {
+            person.name = clip(&person.name);
+        }
+    }
+    Ok(out)
+}
+
+/// Whom each of `ids` stands for now, in order, and each of those people once with every id merged
+/// into them. Every name is cut when the answer would take more than [`MAX_PAGE_BYTES`].
+///
+/// # Errors
+///
+/// [`ApiError::Invalid`] for an answer over [`MAX_PAGE_BYTES`] with its names cut; failures of the
+/// store.
+pub(crate) fn now(store: &Store, ids: &[String]) -> Result<c7::PeopleNowResponse, ApiError> {
+    let mut out = c7::PeopleNowResponse {
+        answers: Vec::with_capacity(ids.len()),
+        people: Vec::new(),
+    };
+    for asked in ids {
+        let (status, entity) = match store.survivor(&EntityId(asked.clone()))? {
+            None => (c7::EntityStatus::Unknown, None),
+            Some(e) if e.kind != EntityKind::Person => (c7::EntityStatus::NotPerson, None),
+            Some(e) => {
+                let entity = e.id.0;
+                if out.people.iter().all(|p| p.entity != entity) {
+                    out.people.push(c7::PersonNow {
+                        entity: entity.clone(),
+                        name: e.name,
+                        owner: entity == store::OWNER,
+                        merged: merged_into(store.conn(), &entity)?,
+                    });
+                }
+                (c7::EntityStatus::Person, Some(entity))
+            }
+        };
+        out.answers.push(c7::EntityNow { status, entity });
+    }
+    if json_len(serde_json::to_vec(&out))? > MAX_PAGE_BYTES {
+        for person in &mut out.people {
+            person.name = clip(&person.name);
+        }
+        if json_len(serde_json::to_vec(&out))? > MAX_PAGE_BYTES {
+            return Err(ApiError::Invalid(format!(
+                "the answer takes more than {MAX_PAGE_BYTES} bytes: ask for fewer ids"
+            )));
+        }
+    }
+    Ok(out)
+}
+
+/// The ids of the entities merged into the live entity `id`, by id: a merge points those merged
+/// into the one it ends at its survivor too.
+fn merged_into(c: &Connection, id: &str) -> Result<Vec<String>, StoreError> {
+    let mut st = c.prepare("SELECT id FROM entities WHERE merged_into = ?1 ORDER BY id")?;
+    let rows = st.query_map([id], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// The live person `id` stands for now.

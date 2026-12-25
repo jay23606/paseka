@@ -124,6 +124,14 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
       merge of either side keeps the mark and an undo gives it back to the side that had it.
       C7 `person_important` sets it, or clears it from the person and everything merged into
       them; C7 `people` lists the people with it, important first.
+    - Whoever keeps the ids of people outside the garden asks it twice, and both reads write
+      nothing. C7 `people_named` answers who a name is, only where there is no doubt: the live
+      person with an equal name or alias, else with an equal transliteration, the first two levels
+      of the edge's name resolution (ADR-0046 section 2). Two people on the level that finds any are
+      `ambiguous`, the owner among them too; a name one edit apart, an entity's id and an entity of
+      another kind name nobody. C7 `people_now` answers whom stored ids stand for: the live person
+      with every id merged into them, so a merge carries a kept id over, its undo brings it back and
+      a split leaves it with the entity split.
     - An entity that holds the facts of two, such as two people of one first name, is split: C7
       `split` (`Store::split`) moves the listed current facts to an existing entity of the same
       kind or to a new one, which may bear the same name. Each fact is closed and its copy
@@ -232,3 +240,4 @@ that `Store::unmerge` reverses, and `merge_verdicts` keeps every verdict on a pa
   the owner can merge one thing stored as two entities of two kinds, reversibly and across a rebuild.
 - C7 0.27.0 gains `split` and `split_undo`, an additive change. Schema 24 adds `split_journal`. An
   entity that mixes two people can be divided, reversibly and across a rebuild.
+- C7 0.29.0 gains `people_named` and `people_now`, an additive change.

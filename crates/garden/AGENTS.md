@@ -71,6 +71,10 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   entity it was set on; a person is important when they or an entity merged into them has one, so
   merges and unmerges never touch the table. A clear removes the rows of the person and of
   everything merged into them.
+- `people_named` and `people_now` (`people.rs`, ADR-0178 section 10) only read. A name is a person's
+  only by `edge::Names::equal`, the levels of `Edge::name` without a guess, among live people: the
+  owner gets no precedence, and neither an entity's id nor a name one edit apart names anyone. An id
+  is answered through `Store::survivor`; an unknown one or one of no person never fails the call.
 - `person` answers C7 `person` and `person_facts` (ADR-0199). The value of an attribute is chosen
   at the read and nothing is written. `edge::stated_at` is the one time a value was last said: the
   sources of the fact and `edge_proposal.said_at` of its duplicates, over the versions it carries
