@@ -300,11 +300,11 @@ pub fn parse_verify(
 /// not settle a pair, else as it is, under the note of the check against the sources when there is
 /// one.
 #[must_use]
-pub fn settled<'a>(
-    mut found: Found<'a>,
+pub fn settled(
+    mut found: Found<'_>,
     verdict: Verdict,
     note: Option<String>,
-) -> Option<Found<'a>> {
+) -> Option<Found<'_>> {
     match verdict {
         Verdict::Refuted => return None,
         Verdict::Unsure if found.other.is_some() => found.relation = CardRelation::Contradiction,
