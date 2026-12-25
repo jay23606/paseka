@@ -25,7 +25,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import api, c4g, delivery, head_liveness, inspect, judge, liveness, store, heads, reminder, resources, wait_nudge
+from . import api, c4g, delivery, head_liveness, inspect, judge, liveness, pipes, store, heads, reminder, resources, wait_nudge
 
 REPO = Path(__file__).resolve().parents[1]
 EXCERPT = 2500
@@ -767,27 +767,21 @@ class Dispatcher:
         for key in ('XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'):
             if os.environ.get(key):
                 env[key] = os.environ[key]
-        # A separate session lets the timeout kill all descendants, including background children.
+        # A separate session lets the timeout kill the descendants, background children among them. One in a session of its
+        # own is out of its reach and not waited for: the exit code of the command counts (pipes.communicate).
         try:
             workdir = c['workdir'] or str(heads.prepare_workspace(self.cfg, c))
             p = subprocess.Popen(['bash', '-c', c['acceptance']], cwd=workdir, env=env,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
-                                 stdin=subprocess.DEVNULL, start_new_session=True)
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         except OSError as e:
             return UNSTARTED_EXIT, f'acceptance not started: {type(e).__name__}: {e}', started
-        try:
-            out, _ = p.communicate(timeout=store.gate_timeout(self.cfg, c))
-            code = p.returncode
-            if len(out) > 4000:
-                out = '[sha256:' + hashlib.sha256(out.encode()).hexdigest() + ']\n' + out[-4000:]
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            p.communicate()
-            code, out = 124, 'gate timeout'
-        return code, out, started
+        raw, _, timed_out = pipes.communicate(p, store.gate_timeout(self.cfg, c))
+        if timed_out:
+            return 124, 'gate timeout', started
+        out = raw.decode('utf-8', 'replace').replace('\r\n', '\n').replace('\r', '\n')
+        if len(out) > 4000:
+            out = '[sha256:' + hashlib.sha256(out.encode()).hexdigest() + ']\n' + out[-4000:]
+        return p.returncode, out, started
 
     def schedule_gate(self, c, mode):
         """Persist a claim, then detach a gate process; never wait under dispatcher.lock.
