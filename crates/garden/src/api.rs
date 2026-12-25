@@ -6,7 +6,8 @@
 //! split of an entity `garden_split` and its `garden_split_undo`, the owner's `garden_forget`,
 //! `garden_dated`, `garden_people`, `garden_people_named`, `garden_people_now`, `garden_person`,
 //! `garden_person_facts` and `garden_person_important`, the summaries of people
-//! `garden_summary_take` and `garden_summary_done`, the places bed's search `garden_places_search` and its writes
+//! `garden_summary_take` and `garden_summary_done`, the check of whole cards `garden_card_take`,
+//! `garden_card_done`, `garden_card_question` and `garden_card_answer`, the places bed's search `garden_places_search` and its writes
 //! `garden_places_write`, `garden_places_verdict` and `garden_places_profile`.
 //! Search and pointers answer with facts and with the seedbed records not yet processed and not
 //! forgotten, marked `unprocessed`; search also with the processed records of curated documents
@@ -21,6 +22,7 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, MutexGuard};
 
+use crate::card;
 use crate::dated;
 use crate::decisions::OWNER;
 use crate::edge::{Edge, EdgeConfig, EdgeError, proof_count, seed_ref, wire_kind};
@@ -1491,6 +1493,58 @@ impl<R: Retriever> Garden<R> {
         Ok(c7::SummaryDoneResponse { items })
     }
 
+    /// Night stage: the next card of a person to check at `now` (ADR-0202 section 1). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// Failures of the store.
+    pub fn garden_card_take(
+        &self,
+        req: &c7::CardTakeRequest,
+        now: UnixTime,
+    ) -> Result<c7::CardTakeResponse, ApiError> {
+        card::take(self.conn.read(), req, now)
+    }
+
+    /// Night stage: applies what the check of one card found at `now`, in one unit of work
+    /// (ADR-0202 section 3).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Unknown`] for an unknown person, [`ApiError::Invalid`] for a request that breaks
+    /// a rule of its schema; failures of the store. Nothing changes then.
+    pub fn garden_card_done(
+        &mut self,
+        req: &c7::CardDoneRequest,
+        now: UnixTime,
+    ) -> Result<c7::CardDoneResponse, ApiError> {
+        card::done(&mut self.conn.write(), self.config.edge, req, now)
+    }
+
+    /// The question about a card to ask the owner next (ADR-0202 section 4). Reads only.
+    ///
+    /// # Errors
+    ///
+    /// Failures of the store.
+    pub fn garden_card_question(&self) -> Result<c7::CardQuestionResponse, ApiError> {
+        card::question(self.conn.read())
+    }
+
+    /// Closes a question by the owner's answer at `now` (ADR-0202 section 4).
+    ///
+    /// # Errors
+    ///
+    /// [`ApiError::Unknown`] for a question that is not open, [`ApiError::Invalid`] for an answer it
+    /// does not take; failures of the store. Nothing changes then.
+    pub fn garden_card_answer(
+        &mut self,
+        req: &c7::CardAnswerRequest,
+        now: UnixTime,
+    ) -> Result<c7::CardAnswerResponse, ApiError> {
+        let into = req.into.as_ref().map(split_into).transpose()?;
+        card::answer(&mut self.conn.write(), self.config.edge, req, into, now)
+    }
+
     /// Reverses one entity merge at `now` for the owner ([`merge::undo`]).
     ///
     /// # Errors
@@ -1529,18 +1583,7 @@ impl<R: Retriever> Garden<R> {
         if req.asked_by.trim().is_empty() {
             return Err(ApiError::Invalid("`asked_by` is empty".into()));
         }
-        let into = match (&req.into.entity, &req.into.name, &req.into.aliases) {
-            (Some(id), None, None) => SplitInto::Existing(EntityId(id.clone())),
-            (None, Some(name), aliases) => SplitInto::New {
-                name: name.clone(),
-                aliases: aliases.clone().unwrap_or_default(),
-            },
-            _ => {
-                return Err(ApiError::Invalid(
-                    "`into` has either `entity` alone or `name` with its `aliases`".into(),
-                ));
-            }
-        };
+        let into = split_into(&req.into)?;
         let order = SplitOrder {
             entity: EntityId(req.entity.clone()),
             facts: req.facts.iter().cloned().map(FactId).collect(),
@@ -1845,7 +1888,21 @@ impl<R: Retriever> Garden<R> {
 
 /// The refusal of a request that names what the store does not hold or breaks one of its rules,
 /// else the store's failure.
-fn store_refusal(e: StoreError) -> ApiError {
+/// Where a split moves its facts, named by exactly one of `entity` and `name`.
+fn split_into(into: &c7::SplitInto) -> Result<SplitInto, ApiError> {
+    match (&into.entity, &into.name, &into.aliases) {
+        (Some(id), None, None) => Ok(SplitInto::Existing(EntityId(id.clone()))),
+        (None, Some(name), aliases) => Ok(SplitInto::New {
+            name: name.clone(),
+            aliases: aliases.clone().unwrap_or_default(),
+        }),
+        _ => Err(ApiError::Invalid(
+            "`into` has either `entity` alone or `name` with its `aliases`".into(),
+        )),
+    }
+}
+
+pub(crate) fn store_refusal(e: StoreError) -> ApiError {
     match e {
         StoreError::NotFound(m) => ApiError::Unknown(m),
         StoreError::Invalid(m) => ApiError::Invalid(m),
@@ -2111,7 +2168,7 @@ fn wire_signal(s: Signal) -> c7::MergeSignal {
     }
 }
 
-fn wire_source(k: SourceKind) -> c7::SourceKind {
+pub(crate) fn wire_source(k: SourceKind) -> c7::SourceKind {
     match k {
         SourceKind::Owner => c7::SourceKind::Owner,
         SourceKind::Raw => c7::SourceKind::Raw,

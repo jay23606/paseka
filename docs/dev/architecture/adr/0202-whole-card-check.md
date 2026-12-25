@@ -1,0 +1,62 @@
+# ADR-0202: The night reads whole cards of people and asks the owner what it cannot settle
+
+Status: accepted
+Date: 2026-12-25
+Affects: crates/garden, crates/engine, contract:C7
+Relates to: ADR-0078 (the night and its stages), ADR-0096 (the judge of new facts, its supersede rule, `reconcile_review` and `reconcile_undo`), ADR-0178 (entity merges and splits), ADR-0199 (the card of a person and the summaries)
+
+## Context
+
+The judge of stage d compares a new fact with at most five near facts, stage e compares two
+entities and stage g writes a summary. None of them reads a card as a whole, so a card may hold two
+cities of residence that no hint paired, a job that ended beside the next one, or a fact about a
+namesake. A contradiction the judge finds goes to the digest, which holds well over a thousand open
+items on an imported history and which nobody is asked about. On 2026-12-25 the owner asked for a
+check that looks at the fields of a card and sees that they contradict each other.
+
+## Decision
+
+1. **What is read** (C7 0.30.0, `card_take`, additive). One person at a time: the owner, then the
+   important people, then those with `min_facts` or more usable facts, who have a fact not checked
+   yet. The usable facts are those a summary may rest on (ADR-0199 section 7) and those of an
+   attribute labelled `unconfirmed`, since an old city is what the check looks for. The answer
+   holds the *core*, every such fact with an attribute, and up to `limit` facts not checked yet,
+   newest first, each with its attribute and when it was said. A fact is checked once, against the
+   core and the others of its window, so a card of thousands of facts is read in windows, over
+   several nights if its money ends. `card_checked` (schema 26) keeps which facts were checked.
+
+2. **The check** (stage h of `paseka-engine night`, after the judge and the merges and before the
+   summaries). A model reads the window and names findings: `duplicate`, `supersedes`,
+   `contradiction` or `other_person`. Address, city and country are one residence, so a city and
+   the country it is in agree. Every finding but a duplicate is then checked by a second call
+   against the lines of the sources both facts came from, read from the archive around the time each
+   was said: `confirmed` keeps the finding, `unsure` turns it into a contradiction the owner is
+   asked about, `refuted` drops it. A finding whose source cannot be read is `unsure`. The order is
+   the owner first, then one window per person in turn. The route is the night's; the money is
+   a tenth of the run's budget (`CARD_SHARE`), the whole of it when no other stage spends it.
+
+3. **What is applied** (`card_done`). The garden applies a finding by the code and the rules of the
+   judge of ADR-0096: a duplicate is retracted in favour of the other fact, a superseded fact stays
+   believed outside the interval of its successor, a supersede the rule forbids and a contradiction
+   become an open digest item, which marks both facts `disputed`. Each is a row of
+   `reconcile_judgement`, so `reconcile_review` lists it and `reconcile_undo` reverses it, and a
+   pair the owner kept apart is left alone. No fact is deleted. `other_person` changes no fact: it
+   is only a question. The check never merges two people and never moves a fact by itself.
+
+4. **Questions** (`card_question`, `card_answer`). A contradiction or `other_person` found on a card
+   is a row of `card_question` (schema 26). `card_question` answers one open question at a time,
+   the oldest about the owner first, then about important people, and the number open; those about
+   anyone else are kept and not asked. A question closes by itself once its digest item is closed
+   or one of its facts is no longer current. `card_answer` applies the owner's words: `first` or
+   `second` holds (the digest's `accept` and `reject`), `both` (the change is undone and the pair
+   kept apart; for `other_person`, the fact is about this person), or `move`, which splits the
+   fact off to the entity named (ADR-0178 section 10). The engine shows the next question by
+   `garden_review` with `list` `questions`, and `garden_answer` hands over the answer, in the
+   owner's own turns only.
+
+## Consequences
+
+- Two facts neither of which has an attribute are compared only within a window or by the judge's
+  hints.
+- Facts that wait for the judge are not usable yet; they are checked once judged.
+- The check costs at most two calls per window and is limited by its share of the run's budget.

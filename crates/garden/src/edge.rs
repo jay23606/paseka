@@ -1790,7 +1790,7 @@ pub(crate) fn seed_ref(seq: i64) -> String {
     format!("seed:{seq}")
 }
 
-fn proposal_name(id: i64) -> String {
+pub(crate) fn proposal_name(id: i64) -> String {
     format!("p{id}")
 }
 
