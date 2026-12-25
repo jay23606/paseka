@@ -14,15 +14,17 @@ file, so no run walks every final card:
     Their workspace is walked to --max-depth levels (no symlink is followed; .git, target, node_modules, venv and
     .venv are not entered) for git checkouts and build output directories.
       - Build output is removed. Inside a git checkout only when git tracks no file in it (ignored or untracked
-        output), even when the checkout itself is kept.
+        output), even when the checkout itself is kept, and only when no git checkout lies in it at any depth.
       - A checkout is removed only when it has no uncommitted or untracked changes, every local commit (HEAD; for
         clones every branch too) is reachable from a remote-tracking ref, a clone has no stash, hosts no other live
-        worktree and lends its objects to no other clone under CARDS (alternates). Linked worktrees go through
+        worktree, lends its objects to no other clone under CARDS (alternates) and no other checkout lies in it, as
+        one in an ignored directory does, which git does not show. Linked worktrees go through
         ``git worktree remove`` (no --force), clones are deleted. The workspace root itself is never removed as a
         checkout.
   * series runs: cards of class series_run, not owner_visible, done or cancelled more than --series-age-hours ago,
     whose result, reports and series carry no [NEWS] and no [SERIES-STOPPED] (and no loop_stopped event). Their
-    whole workspace is removed when it holds no git checkout; one that still holds one is kept and logged.
+    whole workspace is removed when it holds no git checkout at any depth; one that still holds one is kept and
+    logged.
 
 Anything else is skipped and logged, never forced. A workspace must be a real directory directly in CARDS (no
 symlink, nothing outside it). Nothing runs inside the nightly backup window (03:00-05:00 local). A run stops taking
@@ -166,6 +168,28 @@ def walk(root, max_depth=MAX_DEPTH):
             elif depth < max_depth:
                 stack.append((path, depth + 1, around))
     return sorted(checkouts), sorted(builds)
+
+
+def hidden_checkout(path, own=False):
+    """The first directory found at any depth below `path`, itself included, that holds a `.git` entry, else None; with
+    `own`, `path` is a checkout whose own `.git` does not count. No symlink is followed. A directory that cannot be
+    listed may hold one: Skip."""
+    stack = [str(path)]
+    while stack:
+        d = stack.pop()
+        try:
+            with os.scandir(d) as it:
+                entries = list(it)
+        except OSError as exc:
+            raise Skip(f'cannot look for git checkouts in {d}: {exc.strerror}') from exc
+        for e in entries:
+            if e.name == '.git':
+                if own and d == str(path):
+                    continue
+                return d
+            if e.is_dir(follow_symlinks=False):
+                stack.append(e.path)
+    return None
 
 
 def git(path, *args, check=True):
@@ -335,6 +359,9 @@ class Run:
             try:
                 kind, common = inspect(path, lent)
                 item.update(kind=kind, common=str(common))
+                hidden = hidden_checkout(path, own=True)
+                if hidden:
+                    raise Skip(f'holds another git checkout: {hidden}')
                 if self.apply:
                     remove(path, kind, common)
                 self.log(**item, action=self.act())
@@ -347,6 +374,9 @@ class Run:
         try:
             if around is not None and tracked(around, path):
                 raise Skip('git tracks files in it')
+            hidden = hidden_checkout(path)
+            if hidden:
+                raise Skip(f'holds a git checkout: {hidden}')
             if self.apply:
                 shutil.rmtree(path)
             self.log(**item, action=self.act())
@@ -368,9 +398,9 @@ class Run:
                 why = news(conn, cid)
                 if why:
                     raise Skip(f'not a quiet run: {why}')
-                checkouts = walk(ws, self.max_depth)[0]
-                if checkouts:
-                    raise Skip(f'holds a git checkout: {checkouts[0]}')
+                hidden = hidden_checkout(ws)
+                if hidden:
+                    raise Skip(f'holds a git checkout: {hidden}')
                 if self.apply:
                     shutil.rmtree(ws)
                 self.log(**item, action=self.act())

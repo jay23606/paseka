@@ -336,15 +336,19 @@ default `<rotation_log without suffix>.state.json` beside the log, `{"cards": [f
 id]}`). Only an applied run moves a cursor, and a card is looked at once (`--reset-cursor` starts over). After
 `--max-seconds` (600) it takes no new card and the cursors stop before the first card it did not finish.
 
+Before any removal the directory is searched for a `.git` entry at every depth
+(`hidden_checkout`); one the run did not check itself keeps the directory, and the log names its path.
+
 - `cards`: final cards (`done`, `cancelled`, `blocked` without `wait_reason`) finished `--min-age-hours` (6) ago. Their
   workspace `<workspaces>/<id>` is walked `--max-depth` (4) levels down, never through a symlink, `.git`, `target`,
   `node_modules`, `venv` or `.venv`. Build output (`target`, `venv`, `.venv`, `node_modules`) is removed, inside a
   checkout only when `git ls-files` lists nothing in it (even when the checkout stays). A checkout below the root is
   removed when clean, pushed, without a stash, hosting no other worktree and lending its objects to no clone under the
-  workspaces root; a linked worktree through `git worktree remove`.
+  workspaces root, and when no other checkout lies in it (one in an ignored directory, which `git status` does not
+  show); a linked worktree through `git worktree remove`.
 - `series_runs`: cards of class `series_run`, not `owner_visible`, `done` or `cancelled` `--series-age-hours` (24) ago,
   with no `[NEWS]` or `[SERIES-STOPPED]` in `result` or any run's `report`, no `series_stopped` and no `loop_stopped`
-  event. The whole workspace is removed when it holds no git checkout. Their reports stay in `runs.report`; `inspect`
+  event. The whole workspace is removed when it holds no git checkout at any depth. Their reports stay in `runs.report`; `inspect`
   shows the workspace as not existing and `hive.py file` refuses with "no longer exists".
 
 A workspace must be a real directory directly inside the workspaces root; a symlink or anything resolving outside is

@@ -323,6 +323,74 @@ def test_a_run_past_its_time_takes_no_card_and_keeps_the_cursor(world):
     assert paths(res['workspaces_removed']) == {quiet}
 
 
+def unpushed(path):
+    """`path`, a clone of the world's, with one commit that is nowhere else."""
+    (path / 'only-here').write_text('work')
+    run('add', 'only-here', cwd=path)
+    run('commit', '-qm', 'only here', cwd=path)
+    return path
+
+
+@pytest.mark.parametrize('place', ['target', 'node_modules/lib', '.venv/src/tool'])
+def test_a_checkout_inside_build_output_keeps_it(world, place):
+    w = world
+    hidden = unpushed(w['clone']('h_build', name=place))
+    build = w['cards'] / 'h_build' / Path(place).parts[0]
+
+    res = rotate(w)
+
+    assert (hidden / 'only-here').read_text() == 'work'
+    assert not res['build_removed']
+    assert {Path(i['path']): i['reason'] for i in res['build_skipped']} == {build: f'holds a git checkout: {hidden}'}
+
+
+@pytest.mark.parametrize('linked', [False, True])
+def test_a_checkout_in_an_ignored_directory_of_a_clean_one_keeps_both(world, linked):
+    w = world
+    outer = w['worktree']('h_outer', 'b1') if linked else w['clone']('h_outer')
+    (w['seed'] / '.git' / 'info' / 'exclude').write_text('scratch/\n')
+    if not linked:
+        (outer / '.git' / 'info' / 'exclude').write_text('scratch/\n')
+    hidden = unpushed(w['clone']('h_outer', name='repo/scratch/deep/inner'))
+
+    res = rotate(w)
+
+    assert (hidden / 'only-here').read_text() == 'work'
+    assert not res['removed']
+    assert {Path(i['path']): i['reason'] for i in res['skipped']} == {outer: f'holds another git checkout: {hidden}'}
+
+
+def test_a_checkout_at_any_depth_keeps_the_workspace_of_a_quiet_series_run(world):
+    w = world
+    w['card']('h_deep', cls='series_run', finished=DAY_OLD, report='RESULT: done')
+    hidden = unpushed(w['clone']('h_deep', name='a/b/c/d/e/repo'))
+
+    res = rotate(w)
+
+    assert (hidden / 'only-here').read_text() == 'work'
+    assert not res['workspaces_removed']
+    assert [i['reason'] for i in res['workspaces_skipped']] == [f'holds a git checkout: {hidden}']
+
+
+def test_a_directory_that_cannot_be_listed_is_kept(world, monkeypatch):
+    w = world
+    build = w['card']('h_locked') / 'target'
+    (build / 'locked').mkdir(parents=True)
+    scandir = rotation.os.scandir
+
+    def refusing(path):
+        if Path(path).name == 'locked':
+            raise PermissionError(13, 'Permission denied', str(path))
+        return scandir(path)
+    monkeypatch.setattr(rotation.os, 'scandir', refusing)
+
+    res = rotate(w)
+
+    assert build.exists()
+    assert [i['reason'] for i in res['build_skipped']] == [
+        f"cannot look for git checkouts in {build / 'locked'}: Permission denied"]
+
+
 def test_batches_are_index_ranges(world):
     conn = world['conn']
     for sql in (rotation.CARDS_SQL, rotation.SERIES_SQL):
