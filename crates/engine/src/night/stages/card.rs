@@ -1,7 +1,8 @@
 //! Stage h: the check of whole cards of people (ADR-0202). It takes one person's card at a time
 //! from `card_take`, asks the model what on it does not fit together, checks every finding but a
-//! duplicate against the lines of the sources and hands what is left to `card_done`. It proposes
-//! no fact and merges no people.
+//! duplicate against the lines of the sources and hands what is left to `card_done`. Before that it
+//! compares the places where the person lives now, which the garden offers until they were compared,
+//! so that no two stay open in silence. It proposes no fact and merges no people.
 
 use std::collections::HashMap;
 
@@ -10,13 +11,14 @@ use serde_json::{Value, json};
 use super::{Estimate, Extracted, Fail, Night, Repeat, Spender, Stage, Stop, queue};
 use crate::night::MAX_CARD_PROMPT_TOKENS;
 use crate::night::card_check::{
-    self, CARD_PROMPT_VERSION, CARD_SYSTEM, Evidence, Found, Shown, VERIFY_BATCH, VERIFY_SYSTEM,
+    self, CARD_PROMPT_VERSION, CARD_SYSTEM, Evidence, Found, HOMES_SYSTEM, Shown, VERIFY_BATCH,
+    VERIFY_SYSTEM,
 };
 use crate::night::client::{Archive, Garden};
 use crate::night::judge::{cut, date};
 use crate::night::spend::estimate_tokens;
 use crate::wire::c7::{
-    CardDoneRequest, CardFact, CardOutcome, CardRelation, CardTakeRequest, PersonCard,
+    CardDoneRequest, CardFact, CardFinding, CardOutcome, CardRelation, CardTakeRequest, PersonCard,
     ReconcileApplied,
 };
 use crate::wire::c10::ReadRequest;
@@ -39,6 +41,8 @@ pub struct Cards {
     pub checked: u64,
     /// Facts read for the first time.
     pub facts: u64,
+    /// People whose places of residence were compared.
+    pub homes: u64,
     /// Findings the sources refuted.
     pub refuted: u64,
     /// Duplicates merged.
@@ -62,9 +66,10 @@ impl Cards {
     #[must_use]
     pub fn segment(&self) -> String {
         format!(
-            "; cards checked {} facts {} refuted {} merged {} superseded {} disputed {} questions {} left {} calls {} usd {:.4}",
+            "; cards checked {} facts {} homes {} refuted {} merged {} superseded {} disputed {} questions {} left {} calls {} usd {:.4}",
             self.checked,
             self.facts,
+            self.homes,
             self.refuted,
             self.merged,
             self.superseded,
@@ -79,7 +84,7 @@ impl Cards {
     /// The `cards` of the report's `total` line.
     #[must_use]
     pub fn json(&self) -> Value {
-        json!({"checked": self.checked, "facts": self.facts, "refuted": self.refuted,
+        json!({"checked": self.checked, "facts": self.facts, "homes": self.homes, "refuted": self.refuted,
             "merged": self.merged, "superseded": self.superseded, "disputed": self.disputed,
             "questions": self.questions, "left": self.left, "calls": self.calls, "usd": self.usd})
     }
@@ -119,14 +124,14 @@ fn around(lines: &[Line], at: f64) -> Vec<String> {
         .collect()
 }
 
-/// What a window of a card came to.
-enum Checked {
+/// What a call about a card came to.
+enum Checked<T> {
     /// The stage's money does not cover the next call.
     Over,
     /// No readable answer; the window waits for the next night.
     Left(&'static str),
-    /// Its findings that stand.
-    Done(Vec<crate::wire::c7::CardFinding>),
+    /// What stands.
+    Done(T),
 }
 
 impl Night<'_> {
@@ -159,6 +164,19 @@ impl Night<'_> {
                 turn.clear();
                 continue;
             };
+            match self.compare_homes(garden, archive, &card)? {
+                Checked::Over => return Ok(Stop::SpendLimit),
+                Checked::Left(why) => {
+                    self.leave_card(why)?;
+                    left.push(card.entity);
+                    continue;
+                }
+                Checked::Done(()) => {}
+            }
+            if card.homes.is_some() && card.facts.iter().all(|f| f.checked) {
+                turn.push(card.entity);
+                continue;
+            }
             let today = self.today();
             let Some(shown) = Shown::new(&today, &card, self.card_prompt_budget()) else {
                 self.leave_card("no new fact fits the prompt")?;
@@ -179,22 +197,73 @@ impl Night<'_> {
                 judge: self.judge_label(CARD_PROMPT_VERSION),
                 checked: shown.read(),
                 findings,
+                homes: None,
             };
-            // A repeat finds the pairs settled and the questions asked.
-            let outcomes = self
-                .send(Repeat::Always, || garden.card_done(&request))?
-                .outcomes;
-            let counts = self.totals.cards.get_or_insert_default();
-            counts.checked += 1;
-            counts.facts += request.checked.len() as u64;
-            counts.count(&outcomes);
-            let applied: Vec<&str> = outcomes.iter().map(|o| o.applied.as_str()).collect();
-            self.line(
-                &json!({"type": "card", "outcome": "done", "facts": request.checked.len(),
-                "applied": applied}),
-            )?;
+            self.hand_over(garden, &request)?;
+            self.totals.cards.get_or_insert_default().checked += 1;
             turn.push(card.entity);
         }
+    }
+
+    /// Sends what a check found and counts what the garden did with it.
+    fn hand_over(&mut self, garden: &Garden, request: &CardDoneRequest) -> Result<(), Fail> {
+        // A repeat finds the pairs settled and the questions asked.
+        let outcomes = self
+            .send(Repeat::Always, || garden.card_done(request))?
+            .outcomes;
+        let counts = self.totals.cards.get_or_insert_default();
+        counts.facts += request.checked.len() as u64;
+        counts.count(&outcomes);
+        let applied: Vec<&str> = outcomes.iter().map(|o| o.applied.as_str()).collect();
+        let homes = request.homes.as_ref().map_or(0, Vec::len);
+        self.line(
+            &json!({"type": "card", "outcome": "done", "facts": request.checked.len(),
+            "homes": homes, "applied": applied}),
+        )
+    }
+
+    /// Compares the places where the person of `card` lives now by the lines of their sources and
+    /// hands over what the garden is to do with each: they are one place, one replaced the other,
+    /// or the owner is asked.
+    fn compare_homes(
+        &mut self,
+        garden: &Garden,
+        archive: &Archive,
+        card: &PersonCard,
+    ) -> Result<Checked<()>, Fail> {
+        let homes = card_check::homes(card);
+        if homes.len() < 2 {
+            return Ok(Checked::Done(()));
+        }
+        let mut sources = HashMap::new();
+        let mut shown = Vec::with_capacity(homes.len());
+        for &home in &homes {
+            shown.push((home, self.lines_at(archive, home, &mut sources)?));
+        }
+        let prompt = card_check::render_homes(&self.today(), card, &shown);
+        let (answer, ..) = self.extract(HOMES_SYSTEM, &prompt, false, |text| {
+            card_check::parse_homes(text, &homes)
+        })?;
+        let found = match answer {
+            Extracted::OverBudget => return Ok(Checked::Over),
+            Extracted::Failed(why) => return Ok(Checked::Left(why)),
+            Extracted::Answer(found) => found,
+        };
+        let request = CardDoneRequest {
+            entity: card.entity.clone(),
+            judge: self.judge_label(CARD_PROMPT_VERSION),
+            checked: Vec::new(),
+            findings: found.iter().map(Found::wire).collect(),
+            homes: Some(
+                homes
+                    .iter()
+                    .filter_map(|h| h.fact.fact_id.clone())
+                    .collect(),
+            ),
+        };
+        self.hand_over(garden, &request)?;
+        self.totals.cards.get_or_insert_default().homes += 1;
+        Ok(Checked::Done(()))
     }
 
     /// The next card of anyone but `skip`.
@@ -233,7 +302,7 @@ impl Night<'_> {
         archive: &Archive,
         card: &PersonCard,
         shown: &Shown<'_>,
-    ) -> Result<Checked, Fail> {
+    ) -> Result<Checked<Vec<CardFinding>>, Fail> {
         let (answer, ..) = self.extract(CARD_SYSTEM, &shown.prompt, false, |text| {
             card_check::parse(text, shown)
         })?;
@@ -242,9 +311,18 @@ impl Night<'_> {
             Extracted::Failed(why) => return Ok(Checked::Left(why)),
             Extracted::Answer(found) => found,
         };
-        let (plain, claims): (Vec<_>, Vec<_>) = found
+        // The places where the person lives were compared by themselves.
+        let compared = |f: &CardFact| {
+            f.fact
+                .fact_id
+                .as_ref()
+                .is_some_and(|id| card.homes.iter().flatten().any(|h| h == id))
+        };
+        let found = found
             .into_iter()
-            .partition(|f| f.relation == CardRelation::Duplicate);
+            .filter(|f| !(compared(f.fact) && f.other.is_some_and(compared)));
+        let (plain, claims): (Vec<_>, Vec<_>) =
+            found.partition(|f| f.relation == CardRelation::Duplicate);
         let mut stand: Vec<Found<'_>> = Vec::new();
         let mut sources = HashMap::new();
         let mut asked = Vec::new();
@@ -344,6 +422,12 @@ impl Night<'_> {
         let mut seen = Vec::new();
         while let Some(card) = self.next_card(&garden, seen.clone())? {
             estimate.items += 1;
+            let homes = card_check::homes(&card);
+            if homes.len() > 1 {
+                let homes: Vec<_> = homes.into_iter().map(|h| (h, Vec::new())).collect();
+                let prompt = card_check::render_homes(&self.today(), &card, &homes);
+                self.estimate_call(&mut estimate, HOMES_SYSTEM, &prompt);
+            }
             if let Some(shown) = Shown::new(&self.today(), &card, self.card_prompt_budget()) {
                 self.estimate_call(&mut estimate, CARD_SYSTEM, &shown.prompt);
             }

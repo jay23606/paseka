@@ -158,7 +158,7 @@ deferred to the next night` follows: they are out of the garden until a later ni
 failed after the last stage: the run's work is done and its `<stop>` stands; read the count by hand
 (section 6).
 
-When stage h ran, `; cards checked <n> facts <n> refuted <n> merged <n> superseded <n> disputed <n>
+When stage h ran, `; cards checked <n> facts <n> homes <n> refuted <n> merged <n> superseded <n> disputed <n>
 questions <n> left <n> calls <n> usd <x>` follows (section 6e).
 
 When stage g ran, `; summaries written <n> refused <n> left <n> calls <n> usd <x>` follows: the people
@@ -580,6 +580,11 @@ those and every fact with an attribute, and names duplicates, facts a later one 
 cannot both hold and facts about somebody else. All but the duplicates are then checked against the
 lines of the sources, read from the archive. `card_done` applies what stands by the rules of the
 judge: nothing is deleted, `reconcile_review` lists each change and `reconcile_undo` reverses it.
+
+Before that it compares the places where the person lives now (a city, a country, an address), by one
+call with the lines of their sources, for anyone with two or more that were not compared with each
+other, read or not. Each stays because it agrees with the rest, goes to history, is merged as a
+repeat or is disputed; one the model does not settle is disputed.
 
 What the sources do not settle marks both facts `disputed`, and about the owner and close people
 it is a question. The secretary reads one at a time with `garden_review` and `list` `questions` and

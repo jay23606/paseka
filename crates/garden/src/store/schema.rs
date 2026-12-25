@@ -13,10 +13,10 @@ pub(super) const MEMORY_BOUND: &str =
 
 /// `PRAGMA user_version` of the schema this code creates and reads: `SCHEMA`, `SCHEMA_18`,
 /// `SCHEMA_19`, `SCHEMA_20`, `SCHEMA_21`, `SCHEMA_22`, `SCHEMA_23`, `SCHEMA_24`, `SCHEMA_25`,
-/// then `SCHEMA_26`. A store of [`ALPHA9_VERSION`], `MERGE_JOURNAL_VERSION`, `SOURCES_VERSION`, `JOURNAL_VERSION`,
-/// `LINKS_VERSION`, `MARKS_VERSION`, `SAID_AT_VERSION`, `SPLITS_VERSION` or `SUMMARIES_VERSION` is upgraded to it at
+/// `SCHEMA_26`, then `SCHEMA_27`. A store of [`ALPHA9_VERSION`], `MERGE_JOURNAL_VERSION`, `SOURCES_VERSION`, `JOURNAL_VERSION`,
+/// `LINKS_VERSION`, `MARKS_VERSION`, `SAID_AT_VERSION`, `SPLITS_VERSION`, `SUMMARIES_VERSION` or `CARDS_VERSION` is upgraded to it at
 /// open; an older one is refused.
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 /// `PRAGMA user_version` of the stores v0.1.0-alpha.9 writes, whose schema is `SCHEMA`.
 pub const ALPHA9_VERSION: i64 = 17;
@@ -52,6 +52,10 @@ const SPLITS_VERSION: i64 = 24;
 /// `PRAGMA user_version` of the stores whose schema ends with `SCHEMA_25`, which added the
 /// summaries of people.
 const SUMMARIES_VERSION: i64 = 25;
+
+/// `PRAGMA user_version` of the stores whose schema ends with `SCHEMA_26`, which added the check of
+/// whole cards.
+const CARDS_VERSION: i64 = 26;
 
 /// The schema of a store v0.1.0-alpha.9 made, byte for byte its `sqlite_master`, the columns
 /// its migrations added to a table included (after its column list, before its table
@@ -616,11 +620,21 @@ CREATE TABLE IF NOT EXISTS card_question (
 ) STRICT;
 ";
 
+/// What schema 27 adds: the facts of where a person lives that were compared with the person's other
+/// ones, empty after an upgrade.
+const SCHEMA_27: &str = r"
+CREATE TABLE IF NOT EXISTS home_checked (
+    fact TEXT PRIMARY KEY REFERENCES facts(id),
+    at INTEGER NOT NULL,
+    judge TEXT NOT NULL
+) STRICT;
+";
+
 /// Creates [`SCHEMA`], [`SCHEMA_18`], [`SCHEMA_19`], [`SCHEMA_20`], [`SCHEMA_21`], [`SCHEMA_22`],
-/// [`SCHEMA_23`], [`SCHEMA_24`], [`SCHEMA_25`] and [`SCHEMA_26`] in an empty database (`user_version` 0) and adds
+/// [`SCHEMA_23`], [`SCHEMA_24`], [`SCHEMA_25`], [`SCHEMA_26`] and [`SCHEMA_27`] in an empty database (`user_version` 0) and adds
 /// the later ones to a store of [`ALPHA9_VERSION`], [`MERGE_JOURNAL_VERSION`], [`SOURCES_VERSION`],
 /// [`JOURNAL_VERSION`], [`LINKS_VERSION`], [`MARKS_VERSION`], [`SAID_AT_VERSION`],
-/// [`SPLITS_VERSION`] or [`SUMMARIES_VERSION`], each in one immediate transaction, so a failed change leaves the store as it
+/// [`SPLITS_VERSION`], [`SUMMARIES_VERSION`] or [`CARDS_VERSION`], each in one immediate transaction, so a failed change leaves the store as it
 /// was; opens a store of [`SCHEMA_VERSION`] as it is and refuses any other.
 pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
     if user_version(conn)? == SCHEMA_VERSION {
@@ -648,6 +662,7 @@ pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
         SAID_AT_VERSION,
         SPLITS_VERSION,
         SUMMARIES_VERSION,
+        CARDS_VERSION,
     ]
     .contains(&have)
     {
@@ -670,6 +685,7 @@ pub(super) fn create(conn: &mut Connection) -> Result<(), StoreError> {
     tx.execute_batch(SCHEMA_24)?;
     tx.execute_batch(SCHEMA_25)?;
     tx.execute_batch(SCHEMA_26)?;
+    tx.execute_batch(SCHEMA_27)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
     tx.commit()?;
     Ok(())

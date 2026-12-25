@@ -6,6 +6,11 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C7 0.31.0
+- `PersonCard` and `CardDoneRequest` gain the optional `homes` (additive, ADR-0202 section 5): the ids of the
+  facts that each tell where a person lives now, offered until they were compared with each other, also when an
+  earlier check has read them all. Fixtures `CardTakeResponse.homes` and `CardDoneRequest.homes`.
+
 ## C9 0.40.0
 - `[night]` gains the optional string `assistant_entity` (additive, ADR-0078 section 2): the id or
   the name of the garden's entity that takes the rules of the assistant's own work, `Paseka

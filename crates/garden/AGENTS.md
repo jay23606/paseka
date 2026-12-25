@@ -43,11 +43,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   journal, ADR-0178 section 10), `SCHEMA_21` (the links of facts of different visibility,
   ADR-0181 section 6), `SCHEMA_22` (the marks of important people and the journal's wider
   `kind` check), `SCHEMA_23` (`edge_proposal.said_at`, ADR-0199), `SCHEMA_24` (the journal of
-  splits, ADR-0178 section 10), `SCHEMA_25` (the summaries of people, ADR-0199 section 7) and
-  `SCHEMA_26` (the checked facts and the questions of whole cards, ADR-0202),
+  splits, ADR-0178 section 10), `SCHEMA_25` (the summaries of people, ADR-0199 section 7),
+  `SCHEMA_26` (the checked facts and the questions of whole cards, ADR-0202) and `SCHEMA_27` (the
+  compared places of residence, ADR-0202 section 5),
   created whole in an empty database in one transaction;
-  `SCHEMA_VERSION` is 26. A store of version 17 to 25 is upgraded at open, in one immediate
-  transaction, by the same `SCHEMA_18` to `SCHEMA_26`, so it ends with the schema a fresh store gets; an
+  `SCHEMA_VERSION` is 27. A store of version 17 to 26 is upgraded at open, in one immediate
+  transaction, by the same `SCHEMA_18` to `SCHEMA_27`, so it ends with the schema a fresh store gets; an
   older or newer store is refused. Stores of alpha.9 must keep opening: a
   later schema change bumps the version and upgrades stores of 17 and every later version the
   same way. Secret facts never reach `fact_fts` or `fact_vectors`.
@@ -92,6 +93,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `card_checked` and `card_question`. A finding changes facts only through `judge::apply_pair`, which
   shares the rules, the record and the undo of the judge; `other_person` changes none. `card::OPEN`
   is the one rule of which questions wait: not answered, both facts current, the digest item open.
+  The current facts of `paseka_lasting::residence` are offered as `homes` until `home_checked` holds
+  each of them, whatever `card_checked` says: code that writes a fact under a new id needs nothing
+  more, code that changes an interval in place would leave two open homes marked.
 - `Store::merge_entities` never merges the owner's entity (`store::OWNER`) away: asked as
   `from`, the other entity merges into it, and the night's survivor choice keeps it too.
 - `Store::merge_across_kinds` is the one way to merge two entities of two kinds, used by
