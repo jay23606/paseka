@@ -987,6 +987,27 @@ fn an_amount_not_given_opens_a_question_whose_first_answer_corrects_the_meal() {
 }
 
 #[test]
+fn the_owners_product_wins_over_a_built_in_one_of_the_same_name() {
+    let store = Store::new("own");
+    store.ok(
+        "nutrition_product_upsert",
+        json!({"name": "Гречка", "source": "label", "per_100": {
+            "energy_kcal": 100, "protein_g": 4, "fat_g": 1, "carbs_g": 20, "sat_fat_g": 0,
+            "free_sugar_g": 0, "fibre_g": 3}}),
+    );
+    let logged = store.ok(
+        "nutrition_log",
+        json!({"words": "гречка", "items": [{"product": "гречка", "amount": 200}]}),
+    );
+    assert_eq!(
+        value(&logged, "/meal/totals/energy_kcal/value"),
+        json!(200.0)
+    );
+    let found = store.ok("nutrition_find", json!({"query": "гречка"}));
+    assert_eq!(value(&found, "/candidates/0/name"), json!("Гречка"));
+}
+
+#[test]
 fn nutrition_goals_are_the_targets_of_the_day_as_a_goal_state() {
     // ADR-0143 section 1: the targets of nutrition_day with the same numbers, rounded for
     // display; energy a range, protein and fibre minimums, the shares maximums.
