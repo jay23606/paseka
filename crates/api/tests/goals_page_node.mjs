@@ -215,6 +215,32 @@ const tests = {
     assert.match(c.main.querySelector('li.aim-gone').textContent, /did not answer.* is closed: done\.$/);
   },
 
+  async 'a closing that is refused or lost keeps what is typed in the open form'() {
+    let answer;
+    const c = await open(GOALS(), function (method) { return method === 'POST' ? answer() : null; });
+    await c.openGoal(5);
+    const field = function (tag) { return c.card(5).querySelector('form').querySelector(tag); };
+    const refused = function () { return refusal(400, 'invalid', 'a synthetic refused value'); };
+    const lost = function () { return Promise.reject(new Error('lost')); };
+    for (const [button, reply] of [['Yes, it is done', refused], ['Not needed', lost]]) {
+      answer = reply;
+      await c.press(5, 'Edit the step');
+      await c.press(5, button);
+      assert.equal(field('textarea').value, 'a step', button + ' keeps an untouched form');
+      field('textarea').value = ' typed, not saved';
+      field('select').value = 'agent';
+      await c.press(5, button);
+      assert.deepEqual([field('textarea').value, field('select').value], [' typed, not saved', 'agent'], button);
+      await c.press(5, 'Cancel');
+    }
+  },
+
+  async 'a change the server calls unavailable has no answer, not a refusal'() {
+    const c = await open(GOALS(), function (method) { return method === 'POST' ? refusal(503, 'unavailable', 'the plugin host does not answer') : null; });
+    await c.press(5, 'Yes, it is done');
+    assert.equal(c.note(5), 'The server did not answer. The goal is shown as the server has it now.');
+  },
+
   async 'a cut list says so, and a failed read is not an empty one'() {
     const NONE = 'There are no live goals.';
     let failing = '';

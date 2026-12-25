@@ -724,7 +724,7 @@
     const goalItem = function (g) {
       const due = g.due === today ? 'today' : g.due === tomorrow ? 'tomorrow' : null;
       const last = g.last;
-      const link = last && httpsUrl(g.link);
+      const link = last && V.safeUrl(g.link);
       return h('li.today-goal', null,
         due ? [dueMark(due), ' '] : null,
         g.draft ? [draftMark(), ' '] : null,
@@ -828,9 +828,6 @@
 
   function stepText(step) { return t(STEP_KEYS[step.owner] || 'today_goal_step', { s: step.text }); }
 
-  // `url` when it may be a link's target, else null.
-  function httpsUrl(url) { return typeof url === 'string' && url.indexOf('https://') === 0 ? url : null; }
-
   const LIVE_AIMS = ['open', 'draft', 'looks_done'];
   const CLOSED_AIMS = ['done', 'rejected'];
   const AIM_COLUMNS = ['owner', 'agent', 'third_party', 'none'];
@@ -880,7 +877,7 @@
 
   // A source of a goal: a link when it opens at an `https` address, else its name.
   function aimSource(x) {
-    const url = httpsUrl(x.link);
+    const url = V.safeUrl(x.link);
     return url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: url }) : h('span', { text: x.source });
   }
 
@@ -902,7 +899,8 @@
     return goal[field] || null;
   }
 
-  // The form of one field holding `value`; `save` gets the value to send. Its first control is `first`.
+  // The form of one field holding `value`; `save` gets the value to send. Its first control is `first`,
+  // and `typed()` is what it holds now, as `value` takes it.
   function aimForm(id, field, value, save, cancel) {
     const name = 'aim-' + id + '-' + field;
     const step = field === 'next_step';
@@ -925,7 +923,7 @@
       if (step) save(text ? { text: text, owner: owner.value } : null);
       else save(field === 'due' ? text || null : text);
     });
-    return { el: el, first: first };
+    return { el: el, first: first, typed: function () { return step ? { text: first.value, owner: owner.value } : first.value; } };
   }
 
   // A failed read: why, and a button that reads again.
@@ -1039,11 +1037,11 @@
         if (item.edit) {
           const field = item.edit.field;
           const form = aimForm(goal.id, field, item.edit.value, function (value) {
-            item.edit.value = value;
             const body = {};
             body[field] = value;
             act(item, 'edit', body, ['first', field]);
           }, function () { edit(item, null, field); });
+          item.edit.typed = form.typed;
           item.keys.first = form.first;
           item.more.appendChild(form.el);
         }
@@ -1105,8 +1103,8 @@
         if (!goal || !Array.isArray(goal.journal) || !Array.isArray(goal.links)) throw new Error(t('aim_odd_answer'));
         if (turn !== item.turn) return;
         item.goal = goal;
-        // A change whose answer was lost may have been made: its form has nothing left to save.
-        if (item.edit && JSON.stringify(item.edit.value) === JSON.stringify(aimValue(goal, item.edit.field))) item.edit = null;
+        // An edit whose answer was lost may have been made: its form has nothing left to save.
+        if (item.edit && item.edit.sent === JSON.stringify(aimValue(goal, item.edit.field))) item.edit = null;
         settle(item, [words, known].filter(Boolean).join(' '), back);
       }).then(null, function (err) {
         if (err.status === 401 || turn !== item.turn) return;
@@ -1115,9 +1113,14 @@
       });
     };
 
-    // One change of a goal: its controls are locked until the goal is read again.
+    // One change of a goal: its controls are locked until the goal is read again. An open form keeps what is typed in
+    // it, and the value sent when the change is its own.
     const act = function (item, what, body, back) {
       begin(item);
+      if (item.edit) {
+        item.edit.value = item.edit.typed();
+        item.edit.sent = JSON.stringify(body[item.edit.field]);
+      }
       item.turn += 1;
       item.busy = true;
       item.note.textContent = t('aim_saving');
@@ -1129,7 +1132,8 @@
         read(item, t('aim_saved'), back);
       }, function (err) {
         if (err.status === 401) return;
-        if (err.code === 'network') read(item, t('aim_lost'), back, t('aim_shown_true'));
+        // `unavailable` is the plugin host not answering in time: the change may have been made.
+        if (err.code === 'network' || err.code === 'unavailable') read(item, t('aim_lost'), back, t('aim_shown_true'));
         else read(item, t('aim_refused', { m: err.message }), back);
       });
     };
