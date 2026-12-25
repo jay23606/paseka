@@ -1,4 +1,6 @@
-// A small stand-in DOM for the dashboard's own code under Node: what `i18n.js`, `views.js` and `app.js` touch.
+// A small stand-in DOM for the dashboard's own code under Node: what `i18n.js`, `views.js` and `app.js` touch; and
+// what the scripts on it share.
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -81,6 +83,27 @@ export function makeDocument() {
   };
 }
 
+// The elements under `root` whose attribute `k` is `v`.
+export function withAttr(root, k, v) { return root.all().filter(function (e) { return e.getAttribute(k) === v; }); }
+
+// The API's answer that refuses a request.
+export function refusal(status, code, message) { return { status, body: { refusal: { code, message } } }; }
+
+// A plugin of `GET /api/plugins`: a product that is on, with a page and one setting, changed by `more`.
+export function plugin(name, more) {
+  return Object.assign({ name, version: '1.0.0', class: 'product', enabled: true, title: 'The ' + name, summary: 'What it does.', tabs: ['web'], settings_count: 1, reads: [], writes: [] }, more);
+}
+
+// Runs each of `tests` by its name, prints the failed ones and exits 1 when there are any.
+export async function runTests(title, tests) {
+  let failed = 0;
+  for (const [name, run] of Object.entries(tests)) {
+    try { await run(); } catch (e) { failed += 1; console.error(name + ': ' + e.stack); }
+  }
+  if (failed) process.exit(1);
+  console.log(title + ': all checks hold');
+}
+
 // The client of `dir` opened at `hash` in English. `answer(method, target, body)` gives `{status, body}`, a promise of
 // it, or a rejected promise for a lost connection; `target` is the path with its query less `lang`. `requests` holds
 // each request as `[method, target, body]`.
@@ -124,6 +147,13 @@ export async function openClient(dir, hash, answer) {
     window, requests, settle,
     main: document.getElementById('main'),
     nav: document.getElementById('nav'),
+    // Presses the button `label` under `root`.
+    pressIn: async function (root, label) {
+      const button = root.querySelectorAll('button').find(function (b) { return b.textContent === label; });
+      assert.ok(button, 'the button ' + label);
+      button.click();
+      await settle();
+    },
     go: async function (to) {
       window.location.hash = to;
       listeners.hashchange.forEach(function (fn) { fn({}); });

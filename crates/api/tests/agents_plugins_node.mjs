@@ -3,10 +3,9 @@
 // usage: node agents_plugins_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient } from './dom.mjs';
+import { openClient, plugin, refusal, runTests, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
-const refusal = function (status, message) { return { status, body: { refusal: { code: 'unavailable', message } } }; };
 
 // A client at `hash`; `answers` maps a path, its query left out, to an answer or a function of the request's body.
 async function open(hash, plugins, answers) {
@@ -58,9 +57,6 @@ const column = function (c, key) {
 
 // ---------- Plugins ----------
 
-const plugin = function (name, more) {
-  return Object.assign({ name, version: '1.0.0', class: 'product', enabled: true, title: 'The ' + name, summary: 'What it does.', tabs: ['web'], settings_count: 2, reads: [], writes: [] }, more);
-};
 const PLUGINS = function () {
   return [
     plugin('alpha'), plugin('beta'), plugin('gamma'), plugin('delta', { enabled: false }),
@@ -76,7 +72,7 @@ const DAYS = {
     { plugin: 'delta', title: 'The delta', days: { layers: [layer('own', 'Own', 7)] } },
   ],
 };
-const tile = function (c, name) { return c.main.all().find(function (e) { return e.getAttribute('data-plugin') === name; }); };
+const tile = function (c, name) { return withAttr(c.main, 'data-plugin', name)[0]; };
 const number = function (c, name) { const el = tile(c, name).querySelector('span.cal-tile-value'); return el && el.textContent; };
 const link = function (c, name) { const a = tile(c, name).querySelector('a.fn-open'); return a && a.getAttribute('href'); };
 const flip = async function (c, name) {
@@ -111,7 +107,7 @@ const tests = {
   },
 
   async 'a board that cannot be read and a schedule that cannot be read each say so and leave the other'() {
-    const board = await agents(refusal(503, 'locked'), { body: HOME });
+    const board = await agents(refusal(503, 'unavailable', 'locked'), { body: HOME });
     assert.equal(board.main.querySelector('div.board').textContent, 'The board cannot be read now; reload the page in a minute.');
     assert.ok(board.main.querySelector('details.agents-next').textContent.includes('Ask about lunch'));
     const home = await agents({ body: BOARD }, { body: { done: null, done_reason: 'unavailable', next: null, next_reason: 'unavailable' } });
@@ -142,7 +138,7 @@ const tests = {
   },
 
   async 'failed days are one line over the tiles, which stay'() {
-    const c = await open('#/functions', PLUGINS(), { '/api/days': refusal(503, 'the host is down') });
+    const c = await open('#/functions', PLUGINS(), { '/api/days': refusal(503, 'unavailable', 'the host is down') });
     const lines = c.main.children.filter(function (e) { return e.classList.contains('notice-warn') && !e.hidden; });
     assert.deepEqual(lines.map(function (e) { return e.textContent; }), ['Could not get the plugins\' days: the host is down']);
     assert.equal(c.main.querySelectorAll('li.fn').length, 6);
@@ -154,7 +150,7 @@ const tests = {
     const c = await open('#/functions', PLUGINS(), {
       '/api/days': function () { return { body: days }; },
       '/api/plugins/delta/toggle': function (body) { days = DAYS; return { body: { enabled: body.enabled } }; },
-      '/api/plugins/epsilon/toggle': refusal(409, 'it does not load'),
+      '/api/plugins/epsilon/toggle': refusal(409, 'conflict', 'it does not load'),
     });
     assert.equal(tile(c, 'delta').querySelector('span.fn-state').textContent, 'Off');
     assert.equal(link(c, 'delta'), null);
@@ -168,9 +164,4 @@ const tests = {
   },
 };
 
-let failed = 0;
-for (const [name, run] of Object.entries(tests)) {
-  try { await run(); } catch (e) { failed += 1; console.error(name + ': ' + e.stack); }
-}
-if (failed) process.exit(1);
-console.log('agents and plugins: all checks hold');
+await runTests('agents and plugins', tests);

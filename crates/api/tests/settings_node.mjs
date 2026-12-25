@@ -3,12 +3,9 @@
 // usage: node settings_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient } from './dom.mjs';
+import { openClient, plugin, runTests, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
-const plugin = function (name, more) {
-  return Object.assign({ name, version: '1.0.0', class: 'product', enabled: true, title: 'The ' + name, summary: 'What it does.', tabs: ['web'], settings_count: 1, reads: [], writes: [] }, more);
-};
 const PLUGINS = [plugin('alpha'), plugin('watch', { class: 'connector', tabs: ['settings'] })];
 const setting = function (key, value, more) { return Object.assign({ key, type: 'text', value, default: value, label: 'Label of ' + key, dated: false }, more); };
 const CORE = [
@@ -47,16 +44,11 @@ async function written(hash, change) {
     return { body: structuredClone(ANSWERS[target]) };
   });
   const by = function (id) {
-    const el = c.main.all().find(function (e) { return e.id === id; });
+    const el = c.window.document.getElementById(id);
     assert.ok(el, 'the control ' + id);
     return el;
   };
-  const press = async function (label, within) {
-    const button = (within || c.main).querySelectorAll('button').find(function (b) { return b.textContent === label; });
-    assert.ok(button, 'the button ' + label);
-    button.click();
-    await c.settle();
-  };
+  const press = function (label, within) { return c.pressIn(within || c.main, label); };
   await change({
     c, by, press,
     set: async function (id, value) {
@@ -167,7 +159,7 @@ const tests = {
       ['/models', '#/settings/models'], ['/secretary', '#/settings/secretary'],
     ]) {
       await written('#/settings' + hash, function (p) {
-        const current = p.c.main.querySelector('nav.subtabs').querySelectorAll('a').filter(function (a) { return a.getAttribute('aria-current') === 'page'; });
+        const current = withAttr(p.c.main.querySelector('nav.subtabs'), 'aria-current', 'page');
         assert.deepEqual(current.map(function (a) { return a.getAttribute('href'); }), [tab], hash);
         assert.equal(p.c.main.querySelectorAll('p.warn').length, hash === '/secretary' ? 1 : 0, hash);
       });
@@ -185,9 +177,4 @@ const tests = {
   },
 };
 
-let failed = 0;
-for (const [name, run] of Object.entries(tests)) {
-  try { await run(); } catch (e) { failed += 1; console.error(name + ': ' + e.stack); }
-}
-if (failed) process.exit(1);
-console.log('settings: all checks hold');
+await runTests('settings', tests);
