@@ -58,6 +58,12 @@ family the owner only discussed, helped with a document or read about, with no s
 owner. A fact about someone else's relatives, age or plans is written on that person's entity, \
 never on the owner's entity.
 
+A rule or an agreement of the owner on how the assistant, its tools, code work, tasks, servers \
+or other infrastructure operate (where code tasks are kept, how to deploy, how to word a \
+question) says nothing of the owner as a person: it is never written on the owner's entity and has \
+no attribute. Write it on the entity of the assistant, tool or project it governs, about world. A \
+rule of the owner's own life (no screens after ten, no sugar) stays the owner's.
+
 Give an empty candidates list for a record that holds no lasting fact (a greeting, a passing \
 remark, a question, a finished errand) or that only repeats another record of the input. \
 Phone numbers, e-mail and street addresses and other contacts are ordinary facts: write them \
@@ -159,6 +165,12 @@ and errands; code for what a piece of code, a script, a config or a program does
 Keep the subject of each clause: a vacancy, offer, plan or option is a fact about itself, never \
 a current-state fact about the owner. A fact about someone else's relatives, age or plans goes \
 on that person's entity. Never write a password, token, key or card number into a fact.
+
+A rule or an agreement of the owner on how the assistant, its tools, code work, tasks, servers \
+or other infrastructure operate (where code tasks are kept, how to deploy, how to word a \
+question) says nothing of the owner as a person: it is never written on the owner's entity and has \
+no attribute. Write it on the entity of the assistant, tool or project it governs, about world. A \
+rule of the owner's own life (no screens after ten, no sugar) stays the owner's.
 
 Also write summary: what the unit is about in two to four sentences, at most 600 characters, in \
 its main language, without secret values.

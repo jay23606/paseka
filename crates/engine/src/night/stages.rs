@@ -23,6 +23,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use paseka_lasting::working_rule;
 use serde_json::{Value, json};
 
 use crate::config::{self, Setting};
@@ -1817,16 +1818,23 @@ pub enum Screened {
 /// The C7 id of the owner's entity.
 const OWNER_ENTITY: &str = "owner";
 
+/// The name of the entity that takes a rule of the assistant's work the model put on the owner.
+const ASSISTANT_ENTITY: &str = "Assistant";
+
 /// The proposal of `candidate` with `source_ref` as its evidence and the model's typing; the
 /// screen of both stages: a fact about the assistant or an outsider never reaches the garden.
 /// A fact about the owner names the entity [`OWNER_ENTITY`] as a person, whatever name and kind
-/// the model gave it.
+/// the model gave it, but a rule of the assistant's work ([`working_rule`]) is no fact of the owner:
+/// it goes without its attribute to [`ASSISTANT_ENTITY`], where `search` finds it.
 fn proposal(candidate: &Candidate, source_ref: String) -> Result<ProposeRequest, Screened> {
+    let rule =
+        candidate.about == About::Owner && candidate.attribute.as_deref().is_some_and(working_rule);
     let (entity, kind) = match candidate.about {
         About::Assistant => return Err(Screened::Assistant),
         About::Outsider => return Err(Screened::Outsider),
         About::Moment => return Err(Screened::Moment),
         About::Code => return Err(Screened::Code),
+        About::Owner if rule => (ASSISTANT_ENTITY.to_owned(), EntityKind::Item),
         About::Owner => (OWNER_ENTITY.to_owned(), EntityKind::Person),
         About::Person | About::World => (candidate.entity.clone(), candidate.kind),
     };
@@ -1837,7 +1845,7 @@ fn proposal(candidate: &Candidate, source_ref: String) -> Result<ProposeRequest,
         valid_from: candidate.valid_from,
         kind: Some(kind),
         domain: None,
-        attribute: candidate.attribute.clone(),
+        attribute: candidate.attribute.clone().filter(|_| !rule),
         valid_to: candidate.valid_to,
         source_kind: None,
         observed_at: None,
