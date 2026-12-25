@@ -1,28 +1,36 @@
 //! One call of a daemon's HTTP/1.1 with JSON bodies over its Unix socket, as the engine (C6) and
 //! the garden (C7) serve it: one request per connection, the daemon's `SO_PEERCRED` uid checked
-//! against this process's own before a byte is sent, at most 1 MiB back within 30 s.
+//! against this process's own before a byte is sent, at most 1 MiB back within the caller's wait.
 
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::host::Refusal;
+use crate::http::Deadline;
 
 /// The most bytes of one answer, head included.
 pub const MAX_ANSWER: u64 = 1024 * 1024;
-/// The longest one request may take.
+/// The longest wait for the answer to a request a page cannot do without.
 pub const DEADLINE: Duration = Duration::from_secs(30);
 
-/// The raw answer of the `daemon` at `socket` to `POST /v1/<method>` with `body`; `daemon` is its
-/// name in a refusal's words.
+/// The raw answer of the `daemon` at `socket` to `POST /v1/<method>` with `body`, whole within
+/// `wait`; `daemon` is its name in a refusal's words.
 ///
 /// # Errors
-/// `unavailable` when the daemon does not answer, closes the connection without an answer or runs
-/// as another uid, `internal` for an answer over [`MAX_ANSWER`].
-pub fn post(socket: &Path, daemon: &str, method: &str, body: &Value) -> Result<Vec<u8>, Refusal> {
+/// `unavailable` when the daemon does not answer in time, closes the connection without an answer
+/// or runs as another uid, `internal` for an answer over [`MAX_ANSWER`].
+pub fn post(
+    socket: &Path,
+    daemon: &str,
+    method: &str,
+    body: &Value,
+    wait: Duration,
+) -> Result<Vec<u8>, Refusal> {
+    let until = Instant::now() + wait;
     let unavailable =
         |e: io::Error| Refusal::new("unavailable", format!("the {daemon} does not answer: {e}"));
     let mut stream = UnixStream::connect(socket).map_err(unavailable)?;
@@ -37,12 +45,7 @@ pub fn post(socket: &Path, daemon: &str, method: &str, body: &Value) -> Result<V
             format!("the {daemon} runs as uid {peer}, not as this uid {own}"),
         ));
     }
-    stream
-        .set_read_timeout(Some(DEADLINE))
-        .map_err(unavailable)?;
-    stream
-        .set_write_timeout(Some(DEADLINE))
-        .map_err(unavailable)?;
+    stream.set_write_timeout(Some(wait)).map_err(unavailable)?;
     let body = serde_json::to_vec(body)
         .map_err(|e| Refusal::new("internal", format!("the request: {e}")))?;
     let mut raw = format!(
@@ -53,7 +56,7 @@ pub fn post(socket: &Path, daemon: &str, method: &str, body: &Value) -> Result<V
     raw.extend_from_slice(&body);
     stream.write_all(&raw).map_err(unavailable)?;
     let mut answer = Vec::new();
-    (&mut stream)
+    Deadline::new(&stream, until)
         .take(MAX_ANSWER + 1)
         .read_to_end(&mut answer)
         .map_err(unavailable)?;

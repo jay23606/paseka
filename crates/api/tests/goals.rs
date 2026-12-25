@@ -1,12 +1,12 @@
 //! `paseka-api`'s routes of the goals (ADR-0130 section 4) over a fake plugin host: each request
-//! as the host receives it, its answer or refusal passed through, and the requests refused before
-//! the host is asked.
+//! as the host receives it, its answer passed through with the wall time of each journal entry, its
+//! refusal passed through, and the requests refused before the host is asked.
 
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
-use common::bed::{asked, bed_of, body, request, send, sign_in};
+use common::bed::{Bed, asked, bed_of, bed_with, body, request, send, sign_in};
 use serde_json::{Value, json};
 
 /// The routes of one goal: method, path after the id, and a body the host is asked for.
@@ -55,7 +55,48 @@ fn whole() -> Value {
 fn written() -> Value {
     json!({"id": 7, "gist": "a synthetic permit is issued", "done_when": "it is in hand",
         "links": ["chat:turn:synthetic-7"], "state": "done", "revision": 4,
-        "created_at": 1_799_990_000, "journal": []})
+        "created_at": 1_799_990_000,
+        "journal": [{"id": 29, "aim": 7, "at": 1_799_991_000, "text": "the case was opened",
+            "source": "chat:turn:synthetic-7"}]})
+}
+
+/// `answer` with the UTC wall time `local` beside `at` of the entry at each pointer.
+fn with_locals(mut answer: Value, locals: &[(&str, &str)]) -> Value {
+    for (entry, local) in locals {
+        answer.pointer_mut(entry).unwrap()["at_local"] = json!(local);
+    }
+    answer
+}
+
+fn shown_heads() -> Value {
+    with_locals(
+        heads(),
+        &[
+            ("/aims/0/last", "2027-01-15 06:36"),
+            ("/aims/1/last", "2027-01-15 02:43"),
+        ],
+    )
+}
+
+fn shown_whole() -> Value {
+    with_locals(
+        whole(),
+        &[
+            ("/journal/0", "2027-01-15 05:30"),
+            ("/journal/1", "2027-01-15 06:36"),
+        ],
+    )
+}
+
+fn shown_written() -> Value {
+    with_locals(written(), &[("/journal/0", "2027-01-15 05:30")])
+}
+
+/// A bed of the zone UTC whose host answers.
+fn answering_bed() -> Bed {
+    bed_with(Some(answers), |settings| {
+        settings.timezone = Some("UTC".to_owned());
+    })
 }
 
 fn answers(asked: &Value) -> Value {
@@ -80,10 +121,10 @@ fn refuses(asked: &Value) -> Value {
 
 #[test]
 fn the_list_passes_through_with_its_cut_and_tells_each_step_owner_apart() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     let all = send(&bed, &cookie, "GET", "/api/goals", "");
-    assert_eq!((all.status, body(&all)), (200, heads()));
+    assert_eq!((all.status, body(&all)), (200, shown_heads()));
     assert_eq!(asked(&bed.seen), [json!({"op": "aims_heads"})]);
 
     let answer = body(&all);
@@ -99,7 +140,7 @@ fn the_list_passes_through_with_its_cut_and_tells_each_step_owner_apart() {
     );
 
     let open = send(&bed, &cookie, "GET", "/api/goals?state=open", "");
-    assert_eq!((open.status, body(&open)), (200, heads()));
+    assert_eq!((open.status, body(&open)), (200, shown_heads()));
     assert_eq!(
         asked(&bed.seen),
         [json!({"op": "aims_heads", "state": "open"})]
@@ -108,16 +149,16 @@ fn the_list_passes_through_with_its_cut_and_tells_each_step_owner_apart() {
 
 #[test]
 fn one_goal_passes_through_with_its_journal_and_source_links() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     let goal = send(&bed, &cookie, "GET", "/api/goals/7", "");
-    assert_eq!((goal.status, body(&goal)), (200, whole()));
+    assert_eq!((goal.status, body(&goal)), (200, shown_whole()));
     assert_eq!(asked(&bed.seen), [json!({"op": "aim_get", "aim": 7})]);
 }
 
 #[test]
 fn the_owner_closes_a_goal_with_a_reason_or_the_fixed_one() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     for (sent, state, reason) in [
         (json!({"state": "done"}), "done", "changed in the dashboard"),
@@ -129,7 +170,11 @@ fn the_owner_closes_a_goal_with_a_reason_or_the_fixed_one() {
     ] {
         let target = "/api/goals/7/state";
         let closed = send(&bed, &cookie, "POST", target, &sent.to_string());
-        assert_eq!((closed.status, body(&closed)), (200, written()), "{sent}");
+        assert_eq!(
+            (closed.status, body(&closed)),
+            (200, shown_written()),
+            "{sent}"
+        );
         let cause = json!({"actor": "owner", "reason": reason});
         assert_eq!(
             asked(&bed.seen),
@@ -140,7 +185,7 @@ fn the_owner_closes_a_goal_with_a_reason_or_the_fixed_one() {
 
 #[test]
 fn the_owner_changes_one_field_of_a_goal() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     let step = |owner: &str| json!({"text": "a synthetic step", "owner": owner});
     for edit in [
@@ -167,7 +212,11 @@ fn the_owner_changes_one_field_of_a_goal() {
                 "/api/goals/7/edit",
                 &sent.to_string(),
             );
-            assert_eq!((changed.status, body(&changed)), (200, written()), "{sent}");
+            assert_eq!(
+                (changed.status, body(&changed)),
+                (200, shown_written()),
+                "{sent}"
+            );
             let cause = json!({"actor": "owner", "reason": reason});
             assert_eq!(
                 asked(&bed.seen),
@@ -230,7 +279,7 @@ fn a_host_that_does_not_answer_is_503_on_every_goal_route() {
 
 #[test]
 fn an_id_that_is_no_positive_whole_number_is_404_without_the_host() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     for id in ["", "0", "-1", "+7", "7.5", "seven", "9223372036854775808"] {
         for (method, action, text) in OF_ONE {
@@ -245,7 +294,7 @@ fn an_id_that_is_no_positive_whole_number_is_404_without_the_host() {
 
 #[test]
 fn a_body_outside_the_owners_changes_is_400_without_the_host() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     let state = [
         r#"{"state": "open"}"#,
@@ -292,7 +341,7 @@ fn a_body_outside_the_owners_changes_is_400_without_the_host() {
 
 #[test]
 fn a_write_needs_a_session_this_origin_and_a_json_body() {
-    let bed = bed_of(Some(answers), None);
+    let bed = answering_bed();
     let cookie = sign_in(&bed);
     let session = ("cookie", cookie.as_str());
     for (method, action, text) in OF_ONE.into_iter().filter(|(method, ..)| *method == "POST") {

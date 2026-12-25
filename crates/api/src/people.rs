@@ -1,7 +1,8 @@
 //! The people of the garden (ADR-0130 section 4): the C7 request of each `/api/people` route, and
-//! the garden's answer to it, checked against C7 and passed on unchanged.
+//! the garden's answer to it, checked against C7.
 
 use std::path::Path;
+use std::time::Duration;
 
 use paseka_contracts::generated::c7::{
     Error as WireError, FactsPart, PeopleRequest, PeopleResponse, PersonFactsRequest,
@@ -13,6 +14,17 @@ use serde_json::Value;
 use crate::host::Refusal;
 use crate::http::{self, Request};
 use crate::unix_http;
+
+/// The times of the garden's answers that the People pages show.
+pub const TIMES: [&str; 7] = [
+    "written_at",
+    "valid_from",
+    "valid_to",
+    "expires_at",
+    "stated_at",
+    "last_fact_at",
+    "queued_at",
+];
 
 /// One C7 request about people.
 #[derive(Debug, Clone, PartialEq)]
@@ -69,13 +81,7 @@ pub fn answer(socket: &Path, ask: &Ask) -> Result<Value, Refusal> {
         Ask::Important(input) => ("person_important", serde_json::to_value(input)),
     };
     let input = input.map_err(|e| Refusal::new("internal", format!("the request: {e}")))?;
-    let raw = unix_http::post(socket, "garden", method, &input)?;
-    let bad = || Refusal::new("internal", "the garden's answer is not C7");
-    let (status, body) = unix_http::parse(&raw).ok_or_else(bad)?;
-    if status != 200 {
-        let error: WireError = serde_json::from_value(body).map_err(|_| bad())?;
-        return Err(Refusal::new(error.code.as_str(), error.message));
-    }
+    let body = call(socket, method, &input, unix_http::DEADLINE)?;
     // The typed value would write whole numbers of C7's `number` fields as decimals, so it only
     // checks and the body itself goes on.
     let typed = body.clone();
@@ -85,11 +91,42 @@ pub fn answer(socket: &Path, ask: &Ask) -> Result<Value, Refusal> {
         Ask::Facts(_) => serde_json::from_value::<PersonFactsResponse>(typed).is_ok(),
         Ask::Important(_) => serde_json::from_value::<PersonImportantResponse>(typed).is_ok(),
     };
-    checked.then_some(body).ok_or_else(bad)
+    checked.then_some(body).ok_or_else(not_c7)
+}
+
+/// The body of the garden's `200` answer to C7 `method` with `input`, whole within `wait`; the
+/// caller checks its type.
+///
+/// # Errors
+/// As [`answer`].
+pub fn call(socket: &Path, method: &str, input: &Value, wait: Duration) -> Result<Value, Refusal> {
+    let raw = unix_http::post(socket, "garden", method, input, wait)?;
+    let (status, body) = unix_http::parse(&raw).ok_or_else(not_c7)?;
+    if status == 200 {
+        return Ok(body);
+    }
+    let error: WireError = serde_json::from_value(body).map_err(|_| not_c7())?;
+    Err(Refusal::new(error.code.as_str(), error.message))
+}
+
+/// The refusal of an answer of the garden outside its contract.
+pub fn not_c7() -> Refusal {
+    Refusal::new("internal", "the garden's answer is not C7")
+}
+
+/// The refusal without `garden.socket`.
+pub fn not_configured() -> Refusal {
+    Refusal::new(
+        "not_configured",
+        "the garden is not configured: set garden.socket",
+    )
 }
 
 /// The entity's id a path segment names.
-fn entity(segment: &str) -> Result<String, Refusal> {
+///
+/// # Errors
+/// `not_found` for one that is empty or does not decode.
+pub fn entity(segment: &str) -> Result<String, Refusal> {
     http::percent_decoded(segment)
         .filter(|id| !id.is_empty())
         .ok_or_else(|| Refusal::new("not_found", "no such person"))

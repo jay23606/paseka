@@ -10,7 +10,7 @@ OAuth connector's consent (`POST /api/connectors/<name>/authorize`, `GET
 Read the root `AGENTS.md` first. Rules specific to this crate:
 
 - **It computes nothing a plugin computes.** No sums, averages, targets, days or states of a
-  plugin's domain, here or in the client. A host answer `ok` goes to the client unchanged; a
+  plugin's domain, here or in the client. A host answer `ok` goes to the client unchanged but for the goals' added fields; a
   refusal goes with its code and message and the status of ADR-0130 section 4. The client
   replaces `$day` and `$today`; this daemon substitutes no argument and caches no answer.
 - **Sessions** (ADR-0130 section 3): a login token lives ten minutes and works once (the
@@ -55,15 +55,22 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   in one of three columns, a column it does not know among the waiting, and only the wait cause `owner` counts as
   waiting for the owner; Home's `next` is folded under them.
 - **The goals** (ADR-0189 section 3): `/api/goals` passes the host's `aims_heads`, `aim_get`, `aim_state` and `aim_edit`
-  through unchanged; the routes and bodies are in ADR-0130 section 4. A change's cause is always the actor `owner`, never
+  through whole; the routes and bodies are in ADR-0130 section 4. It adds only `at_local` of the journal's entries and
+  `people_now`, who the raw ids of `people` are now (`src/goals.rs`). A change's cause is always the actor `owner`, never
   taken from the body; the host checks values, unknown ids and changes that change nothing.
   The page Goals (`#/goals`, `renderGoals`) reads one list per live state and the closed states only behind the switch;
   after each change, accepted, refused or without an answer, it reads the goal again and shows that, never the value
   it sent. A goal's texts go in as text, and only an `https` address is a link.
 - **The people** (ADR-0130 section 4): with `garden.socket` set, `src/people.rs` asks the garden's C7 `people`, `person`,
   `person_facts` and `person_important` for `GET /api/people`, `GET /api/people/<id>`, `GET /api/people/<id>/facts` and
-  `POST /api/people/<id>/important`. An answer is checked against C7 and goes on unchanged, a refusal with C7's code; a
-  garden that is off, refuses or does not answer is never an empty list.
+  `POST /api/people/<id>/important`. An answer is checked against C7 and goes on whole, with only the wall times and
+  each attribute's `topic` added, a refusal with C7's code; a garden that is off, refuses or does not answer is never an
+  empty list. The one table of topics is `src/topics.rs`.
+- **Who an id or a name is** comes only from the garden, never from a guess here: `who::Garden` asks C7 `people_now` and
+  `people_named` for a whole answer at once, all its calls within `who::WAIT`. Goals and day summaries stay whole
+  without it and say so in `people_refusal`; `GET /api/people/<id>/goals` answers its refusal.
+- **Wall times** (ADR-0130 section 4): `times::with_local` is the one way to put a wall time beside the Unix times a page
+  shows, and the one rule of its name. The hive's views build their fields by hand under the same names.
 - **The hive** (ADR-0130 section 8, ADR-0145): with `hive_mcp.hive_command` and `hive_mcp.hive_config`
   set, `src/board/reader.rs` reads the hive only through its long-lived reader `<hive_command> reader`
   (argv, never a shell, cleared environment, `HIVE_CONFIG`), asked over its
@@ -86,8 +93,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   (`prompt_proposals`) and are confirmed or rejected only here.
 - **The day summary** (ADR-0188 section 7): `GET /api/days/<day>/summary` asks the engine's C6
   `day_summary` with `generate` true, so a past day without one has it written by the engine;
-  this daemon checks the answer against C6 and adds only `generated_local` to its `summary`.
-  Without `engine.c6_socket` it is `not_configured`, an engine without the method `unavailable`.
+  this daemon checks the answer against C6 and adds only `generated_local` to its `summary` and `entity` to the
+  people whose name the garden knows. Without `engine.c6_socket` it is `not_configured`, an engine without the method `unavailable`.
 - **The day's meetings** (ADR-0194 section 3): `GET /api/days/<day>/meetings` passes the engine's C6
   `day_meetings` on unchanged; `answer_holds` checks what C6 says beyond its types, so a `connected`
   answer without its list is out of contract and never a day without meetings. At most

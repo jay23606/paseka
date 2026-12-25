@@ -4,6 +4,7 @@
 use serde_json::{Map, Value, json};
 
 use super::{CardRead, MAX_REPORT};
+use crate::times::int;
 
 /// The most cards of the column `done` shown.
 pub const MAX_DONE: usize = 40;
@@ -36,15 +37,6 @@ pub fn column_of(column: &str, state: &str, cause: Option<&str>) -> Option<&'sta
         ("done", _, _) => Some("done"),
         _ => None,
     }
-}
-
-/// The whole seconds of a Unix time the hive writes as a float.
-#[allow(clippy::cast_possible_truncation)] // a finite time within the bounds checked first
-fn int(value: &Value) -> Option<i64> {
-    value
-        .as_f64()
-        .filter(|f| f.is_finite() && f.abs() < 1e15)
-        .map(|f| f.floor() as i64)
 }
 
 /// The client's entry of one card of the hive's board.

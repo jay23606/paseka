@@ -36,7 +36,8 @@ impl Socket {
 
 impl Engine for Socket {
     fn call(&self, method: &str, body: &Value) -> Result<Value, Refusal> {
-        decode(&unix_http::post(&self.path, "engine", method, body)?)
+        let wait = unix_http::DEADLINE;
+        decode(&unix_http::post(&self.path, "engine", method, body, wait)?)
     }
 }
 

@@ -87,13 +87,14 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 | `GET /api/board` | the hive's board in five columns (section 8) |
 | `GET /api/board/card/<id>` | one card of the board from the inside, read only: the hive's `inspect <id> --json --no-github` and `file <id> REPORT.md` (section 8) |
 | `GET /api/models`, `PUT /api/models/routes/<alias>` | qb's routes, ladders and logins, and the switch of one route (section 9) |
-| `GET /api/goals`, `GET /api/goals/<id>` | `aims_heads` with the query's `state` when given, `aim_get` (ADR-0189 section 3); an `<id>` that is not a positive whole number is `404` `not_found` without asking the host |
+| `GET /api/goals`, `GET /api/goals/<id>` | `aims_heads` with the query's `state` when given, `aim_get` (ADR-0189 section 3), each goal with `people_now` (below); an `<id>` that is not a positive whole number is `404` `not_found` without asking the host |
 | `POST /api/goals/<id>/state` | `aim_state`, the body `{"state": "done" \| "rejected", "reason"?}` |
 | `POST /api/goals/<id>/edit` | `aim_edit`, the body exactly one of `gist`, `due` and `next_step` (`{text, owner}`), and `reason`?; `due` and `next_step` may be `null` for none. The cause of both changes is the actor `owner`, with a fixed reason when the body gives none; any other body is `400` `invalid` without asking the host |
 | `GET /api/days/<day>/meetings` | the engine's C6 `day_meetings` for the date `<day>` (ADR-0194 section 3), checked against C6 and passed on unchanged |
 | `GET /api/people` | the garden's C7 `people` with the query's `q`, `limit` and `offset` when given |
 | `GET /api/people/<id>` | C7 `person`, the owner's own card included |
 | `GET /api/people/<id>/facts` | C7 `person_facts` with the query's `part` (`current`, `past` or `upcoming`), and `limit` and `offset` when given |
+| `GET /api/people/<id>/goals` | the goals linked to the person: `aims_heads` with every id that stands for them, and the query's `state` when given (below) |
 | `POST /api/people/<id>/important` | C7 `person_important`, the body exactly `{"important": true \| false}` |
 | `GET /api/plugins` | `plugins` |
 | `POST /api/plugins/<name>/toggle` | `toggle` |
@@ -104,20 +105,46 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 | `GET /api/settings` | `engine.language`, `engine.timezone`, `engine.day_start`, read-only, `today`, and `server`: the host name of `/proc/sys/kernel/hostname` and `api.url` |
 | `GET /api/prompts`, `GET`, `PUT /api/prompts/<plugin>/<id>`, `POST .../restore` | `prompts`, `prompt`, `prompt_set`, `prompt_restore`. Removed by ADR-0177 section 1; the core prompts' `/api/core-prompts` routes of ADR-0138 stay. |
 
-- A host answer `ok` becomes `200` with its `result` unchanged. A refusal becomes
-  `{"refusal": {code, message}}` with `404` (`unknown_plugin`, `unknown_tool`, `not_found`), `409` (`off`),
+- A host answer `ok` becomes `200` with its `result`, unchanged but for the fields added to the goals
+  (below). A refusal becomes
+  `{"refusal": {code, message}}` with `404` (`unknown_plugin`, `unknown_tool`, `not_found`, `not_configured`), `409` (`off`),
   `403` (`face`), `400` (`invalid`), `503` (`unavailable`), `502` (`internal`). The host not
   answering is `503` `unavailable`. The client shows each refusal as such: `off` is the
   "turned off, data kept" screen, not an error page.
 - The people are asked at the garden's C7 socket `garden.socket`, one request per connection as at
   the engine's C6 socket, the garden's uid checked against the daemon's own. `<id>` is the entity's
-  id, percent-encoded. An answer is checked against C7 and passed on unchanged. A refusal keeps the
+  id, percent-encoded. An answer is checked against C7 and passed on whole, with the wall times and
+  topics below added. A refusal keeps the
   garden's code and message: `not_found` is `404`, `invalid_request` `400`, `busy` `503`, any other
   code `502`. Without `garden.socket` every route is `404` `not_configured`; a garden that does not
   answer or runs as another uid is `503` `unavailable`, an answer that is not C7 `502` `internal`.
   Without asking the garden, a `limit` or `offset` that is no whole number, a `q` that does not
   decode to UTF-8, a missing or unknown `part` and any other body are `400` `invalid`, an `<id>`
   that is empty or does not decode `404` `not_found`.
+- A goal keeps raw entity ids in `people` (ADR-0189 section 4). Beside them the answer has `people_now`,
+  the people those ids stand for by the garden's C7 `people_now`: `entity` and `name`, each person once, in
+  the order of the ids. An id that is no person and the owner are left out. A goal whose people were never
+  looked for has neither field, one with nobody an empty `people_now`.
+- A person's goals: the garden's `people_now` tells the live id and every id merged into it, and
+  `aims_heads` is asked with these and the id asked for, 200 at a time. The answer is a goals list, each
+  goal once, newest first, `cut` when one of the host's answers is. Nothing is stored, so a merge and its
+  undo change the next answer. An id of no person is `404` `not_found`.
+- The people of a day summary have `entity`, the id of their person, only when the garden's C7
+  `people_named` answers `known` for the name; an ambiguous or unknown name and the owner have none.
+- The garden is asked for all ids or names of an answer together, at most 200 ids or 50 names a call, and
+  all its calls for one answer take at most 3 s. When it is off, refuses or does not answer in time,
+  goals and summaries are answered whole with `people_refusal` (`{code, message}`), a goal that keeps
+  an id without `people_now` and a summary's people without `entity`; a person's goals answer the refusal
+  itself when the garden cannot tell who the person is. The host's and the engine's refusals go on as
+  above.
+- Each of a card's `attributes` has a `topic`, one of `main`, `documents`, `health`, `money`, `tastes` and
+  `other`, for the owner's page. The fact's `domain` decides when the table knows it: `health` holds
+  `health`, `doctors`, `medicines` and `allergies`; `documents` holds `documents`; `money` holds `finance`;
+  `tastes` holds `food`, `restaurants`, `hobbies`, `theatre`, `travel`, `sports` and `shopping`; `main` holds
+  `housing`, `work`, `family`, `friends`, `pets` and `education`; `other` holds `transport`. Without a known
+  domain the whole words of the attribute's name decide, whatever their case, the first of `documents`,
+  `health`, `money`, `tastes` and `main` that has one; a word inside another word does not count. With
+  neither it is `other`. Domains and words are the tables of `crates/api/src/topics.rs`.
 - The day's meetings without `engine.c6_socket` are `404` `not_configured`; an engine that does not
   answer or has no `day_meetings` is `503` `unavailable`, an answer that is not C6 `502` `internal`, a
   `<day>` that is not `YYYY-MM-DD` `400` `invalid` without asking the engine. At most two are read at
@@ -132,8 +159,13 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   are in `engine.timezone` (else the zone of `/etc/localtime`, else UTC, as the plugin host
   chooses) shifted by `engine.day_start`. The daemon reads that zone with a copy of the host's
   `TZif` reader (modules share no code, ADR-0001) and answers the logical day as `today`, which
-  the client uses for `$today` and the first `$day`, and a waiting question's `created_at` also
-  as `created_local` (`YYYY-MM-DD HH:MM`). The client shows a time only from such local text
+  the client uses for `$today` and the first `$day`. Beside a Unix time that a page shows, the answer has
+  the install's wall time as text, `YYYY-MM-DD HH:MM`, a fraction of a second rounded down, also
+  before 1970. Its name is `<x>_local` for a field `<x>_at` and `<name>_local` for any other: `at_local`,
+  `created_local`, `valid_from_local`. An absent time has none. These are a waiting question's `created_at`,
+  the `at` of a goal's journal entries (`last` of a list among them), a summary's `generated_at`, and of the
+  people `written_at`, `valid_from`, `valid_to`, `expires_at`, `stated_at`, `last_fact_at` and
+  `queued_at`. The client shows a time only from such local text
   (a meal's `local_at`) and converts no Unix time into a date or time; a browser in another
   zone shows the same `12:19` the program stored.
 
@@ -161,8 +193,8 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 - Goals (`#/goals`, ADR-0189) shows the live goals in columns by the owner of the next step (`owner`, `agent`,
   `third_party`, none), those in `looks_done` in a group that asks to confirm, and `done` and `rejected` behind a
   switch. It asks one list per state, so closed goals never push live ones over the list's bound, and the closed
-  states only once the switch is on. A goal opens in place from `GET /api/goals/<id>`; its journal has no times, since
-  the answer gives only Unix ones (section 4). After each `state` or `edit` request, whatever its outcome, the page
+  states only once the switch is on. A goal opens in place from `GET /api/goals/<id>`; its journal shows no times.
+  After each `state` or `edit` request, whatever its outcome, the page
   reads the goal again and shows that answer; until then the goal's controls are locked. A list with `cut` says that
   older goals are not shown, and a failed read is shown as such with a retry, never as an empty list.
 - A plugin's page is rendered only from its `views/web.json` spec through one renderer per C12
