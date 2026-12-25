@@ -159,8 +159,10 @@ day they remind you, at most three lines a day, the third "+N more" when there a
 green once all its goals are done and amber once it passed with one not done.
 
 Agents (ADR-0130 section 8) shows what the assistant's agents do, in three columns: in progress,
-waiting and done lately, each with its count. A task that waits for your answer comes first among the
-waiting ones and is marked "Waiting for your answer" with its question; "Done lately" begins with what
+waiting and done lately, each with its count. A task whose agent asked you something and works on stays in
+progress, marked "Has a question for you" with the question; one that stopped for your answer comes first
+among the waiting ones, marked "Waiting for your answer". The top of the page counts both kinds of
+questions together, and a mark goes once you answer. "Done lately" begins with what
 was done for you today. Below them "Schedule and what comes next" is folded: the tasks put off and the
 reminders of the next 14 days. The page opens from a cache at once, says how old it is and refreshes by
 itself; when the board or the schedule cannot be read, it says so and shows the other. A task's title

@@ -146,9 +146,9 @@ Every other card is placed by the first matching row:
 
 | State | Also | Place | Badge | `cause` | Reason fields |
 |---|---|---|---|---|---|
-| `running`, `review` | a `turn` card with a `starting` or `running` run of its `executor` (the engine runs the turn, not probed) | `in_progress` | | | |
+| `running`, `review`, or `blocked` with `wait_reason` `owner` | a `turn` card with a `starting` or `running` run of its `executor` (the engine runs the turn, not probed) | `in_progress` | | | |
 | `running`, `review` | a `starting` or `running` run with `vendor` the card's `executor` (an external executor job, not probed) | `waiting` | `external` | `executor` | `reason`: the executor |
-| `running`, `review` | a `starting` or `running` run whose process the probe finds alive | `in_progress` | | | |
+| `running`, `review`, or `blocked` with `wait_reason` `owner` (its head asked and goes on) | a `starting` or `running` run whose process the probe finds alive | `in_progress` | | | |
 | `running`, `review` | otherwise, `retry_at` after `now` (backoff) | `waiting` | `external` | `retry` | `until`: `retry_at` |
 | `running`, `review` | otherwise (waiting for a worker, panel member or reviewer slot) | `waiting` | `slot` | `queue` | |
 | `check` | a `gate_jobs` row (its gate or judge runs) | `in_progress` | | | |
@@ -168,13 +168,16 @@ Every other card is placed by the first matching row:
 | `blocked` | `wait_reason` `judge` (a judge turn failed with a non-retryable class or answered no verdict) | `waiting` | `external` | `judge` | `reason`: `block_reason`, naming the class and, for a tagged card's failed turn, the tag |
 | `blocked` | `wait_reason` `tag` (the launcher refused a tagged head, or no tag-capable vendor may run it) | `waiting` | `external` | `tag` | `reason`: `block_reason`, naming the tag and the refusal class or the vendors |
 | `blocked` | `wait_reason` `disputed` (the worker or the judge disputes the task itself; its author decides with `resolve`) | `waiting` | `external` | `disputed` | `reason`: `block_reason`, `disputed:` and who disputes what |
-| `blocked` | `wait_reason` `owner` (a head asked the owner a question; the active head brings the answer with `answer`) | `waiting` | `external` | `owner` | `reason`: `block_reason`, `waiting for the owner's answer: ` and the question's first line |
+| `blocked` | otherwise, `wait_reason` `owner` (the head that asked the owner stopped; the active head brings the answer with `answer`) | `waiting` | `external` | `owner` | `reason`: `block_reason`, `waiting for the owner's answer: ` and the question's first line |
 | `blocked` | `wait_reason` `dependency` | `waiting` | `card` | `dependency` | `cards`: blockers not done or cancelled; `reason`: `block_reason` |
 | `blocked` | `wait_reason` `children` (an epic) | `waiting` | `card` | `children` | `cards`: required children not done or cancelled; `reason`: `block_reason` |
 | `blocked` | `wait_reason` `reminder` (a due reminder) | `waiting` | `external` | `reminder` | `reason`: the reminder's state, `due` or `claimed` |
 
 Any other combination, such as `blocked` with `wait_reason` `schedule` on a card that is not `recurring`,
-raises `ValueError` naming the card. Every entry carries the card's user `tag` (null without one). A probe that finds no unit cgroup counts the run as gone; a missing user
+raises `ValueError` naming the card. Every entry carries the card's user `tag` (null without one) and two facts that do
+not exclude each other: `working`, whether a head of the card runs now (`api.head_works`), and `owner_question`, the
+`question` the card asks the owner and its `asked_at`, null once answered (`api.owner_question`). `list`, `show` and
+`inspect` give both too; in `list` and `show` `working` is null on a host without a readable user manager. A probe that finds no unit cgroup counts the run as gone; a missing user
 manager cgroup raises, as in the reaper. A finish time is `finished_at`, or `updated_at` for a row finished
 without it.
 
@@ -380,7 +383,8 @@ report whose RESULT line has the status `needs-owner` (`dispatcher.NEEDS_OWNER_R
 question (`Dispatcher.owner_question`; the whole line when nothing follows the status). A report that asks goes to no
 gate; a steer that arrived meanwhile gets its round first, as before a dispute. `Dispatcher.ask_owner` writes the event
 `owner_question` (round, run, by, question) and blocks the card with `wait_reason` `owner` and `block_reason` `waiting
-for the owner's answer: <question>`, the hive's owner wait with no state of its own; a head still running goes on, and
+for the owner's answer: <question>`, the hive's owner wait with no state of its own; a head still running goes on, its
+card in progress on the board with the question on it (Board), and
 a run that ends meanwhile is ignored (`run_ignored`). The secretary gets one `task_blocked` event
 `hive:<card>:owner_question:<event id>` with `owner_question` (round, by, question, author) and a note
 (`dispatcher.OWNER_QUESTION_NOTE`), always through the inbox; `ask` publishes it at once. `ask` refuses a card without a
