@@ -50,10 +50,10 @@
   "C6": {
     "file": "c6-runtime-adapter.schema.json",
     "kind": "json-schema",
-    "version": "0.25.0",
+    "version": "0.26.0",
     "status": "draft",
     "title": "Runtime adapter",
-    "source": "product shape §2.3, ADR-0102, ADR-0109, ADR-0138, ADR-0140, ADR-0170, ADR-0188"
+    "source": "product shape §2.3, ADR-0102, ADR-0109, ADR-0138, ADR-0140, ADR-0170, ADR-0188, ADR-0194"
   },
   "C7": {
     "file": "c7-garden.schema.json",
@@ -92,7 +92,7 @@
   "C11": {
     "file": "c11-connector.schema.json",
     "kind": "json-schema",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "status": "draft",
     "title": "Source connector",
     "source": "ADR-0056, ADR-0191, ADR-0194"

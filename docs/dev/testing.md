@@ -156,6 +156,8 @@ written at run time (`ci/garden_onnx.py`, `ci/garden_encoder.py`,
 | `crates/engine/tests/fake_gateway/` | Scripted C4G gateway (the model) on a Unix socket | most engine tests |
 | `crates/engine/tests/fake_exa/`, `fake_mcp/` | Scripted web search API and MCP server on loopback | `web.rs`, `mcp.rs`, `serve.rs`, `budget.rs`, `e2e.rs`, `cli.rs`, `detach.rs`, `plugins.rs`, `core_prompts.rs` |
 | `crates/engine/tests/c6_wire/` | `paseka-engine serve` from the built binary, raw C6 calls | the engine's wire tests |
+| `crates/engine/tests/fake_assistant/` | Fake assistant socket of the connectors runner: a mailbox, a calendar the test fills and can hold up, the owner's gate | `connectors.rs`, `mail_eval.rs`, `day_meetings.rs` |
+| `crates/engine/tests/zone_files/` | `TZif` files of synthetic zones | `prompt.rs`, `day_meetings.rs` |
 | `crates/engine/tests/turn_inputs/` | The builders of the turn-context counter's inputs: copies of `fixtures/turn-context/` and input files written into one | `turn_tokens.rs` |
 | `crates/engine/tests/qb_contract.rs` | A fake model vendor on `127.0.0.1:443` behind the real qb | job `qb-contract` only (ignored by default) |
 | `crates/garden/tests/{support,bed,helper_bin,scripted,tiny_bert}/` | Fake clock, scratch directory and fact builders (`support`), in-process garden for the places importer, the built embedder helper, a scripted sh helper, a tiny BERT checkpoint | the garden's tests |

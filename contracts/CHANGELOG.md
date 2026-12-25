@@ -6,6 +6,25 @@ enum value or operation; a field becoming required; a type or validation keyword
 `else`, `dependentRequired` or `dependentSchemas` added or changed) needs a major bump (minor while `0.x`), an entry
 here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <rev>` enforces it.
 
+## C6 0.26.0
+- New method `day_meetings` (additive, ADR-0194 section 3): `DayMeetingsRequest` (`date`,
+  `YYYY-MM-DD`, midnight to midnight in `engine.timezone`) answered by `DayMeetings` (`date`,
+  `state` a `DayMeetingsState` of `not_connected`, `connected` or `failed`; when `connected` up to
+  100 `meetings` and `more`, when `failed` the `reason`). A `Meeting` has the optional `title` and
+  `place` (at most 200 characters each), `all_day`, for a timed one `start` and `end` as the owner's
+  wall time `YYYY-MM-DD HH:MM`, and `starts_before` and `ends_after`, the sides on which it crosses
+  the date. No existing method or definition changes. Fixtures `DayMeetingsRequest.date`,
+  `DayMeetings.connected`, `DayMeetings.none`, `DayMeetings.not_connected`, `DayMeetings.failed`,
+  `DayMeetingsRequest.bad_date`, `DayMeetingsRequest.extra_query`, `DayMeetings.unknown_state`,
+  `Meeting.missing_all_day`, `Meeting.bad_start`, `Meeting.extra_guests` and `Meeting.long_title`.
+
+## C11 0.6.0
+- `AssistantReply` gains the optional boolean `no_grant` (additive, ADR-0194 section 3): true beside
+  `error` when the runner's stash holds no Google grant of the owner. The description of its `result`
+  names the fields of `calendar_events`, with the new `more`; that of `AssistantCall.turn` the `0:0` of
+  a call outside a turn. No existing field changes meaning. Fixtures `AssistantReply.no_grant`,
+  `AssistantReply.events` and `AssistantReply.bad_no_grant`.
+
 ## C11 0.5.1
 - Descriptions of `Item`, `RunRecord.conflict` and `RunRecord.conflict_ids`: the runner puts an item
   with `at` that C10 refuses `409 conflict` once more under `<external_id>#<at>`, so a later version

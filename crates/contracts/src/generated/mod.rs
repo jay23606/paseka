@@ -79,7 +79,7 @@ pub const CONTRACTS: &[Contract] = &[
     },
     Contract {
         id: "C6",
-        version: "0.25.0",
+        version: "0.26.0",
         file: "c6-runtime-adapter.schema.json",
         title: "Runtime adapter",
         status: "draft",
@@ -114,7 +114,7 @@ pub const CONTRACTS: &[Contract] = &[
     },
     Contract {
         id: "C11",
-        version: "0.5.1",
+        version: "0.6.0",
         file: "c11-connector.schema.json",
         title: "Source connector",
         status: "draft",
