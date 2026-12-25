@@ -890,45 +890,48 @@ pub fn add_stats(store: &mut Store, stats: &c7::JudgeStats) -> Result<(), StoreE
     })
 }
 
-/// Whether the garden holds any open contradiction the judge recorded: a `search` looks up
-/// the conflicts of its hits only then.
+/// The open contradictions the judge recorded, by each fact they are about, the oldest of each.
 ///
-/// # Errors
-///
-/// SQLite errors.
-pub fn any_open_conflict(store: &Store) -> Result<bool, StoreError> {
-    Ok(store
-        .conn()
-        .prepare(
-            "SELECT 1 FROM edge_proposal WHERE status = 'queued' AND reason = 'contradiction'
-               AND fact_id IS NOT NULL LIMIT 1",
-        )?
-        .exists([])?)
-}
+/// One request reads them once ([`OpenConflicts::read`]) and marks every fact it answers from
+/// here: the read costs a scan of the judge's journal, so one per fact made a page of
+/// `reconcile_take`, some 600 facts, hold the garden for seconds.
+#[derive(Clone, Debug, Default)]
+pub struct OpenConflicts(HashMap<String, Conflict>);
 
-/// The open contradiction the judge recorded that `id` is part of, the oldest first.
-///
-/// # Errors
-///
-/// SQLite errors.
-pub fn open_conflict(store: &Store, id: &FactId) -> Result<Option<Conflict>, StoreError> {
-    Ok(store
-        .conn()
-        .query_row(
-            "SELECT CASE WHEN p.fact_id = ?1 THEN p.conflicts_with ELSE p.fact_id END, j.note
-             FROM edge_proposal p JOIN reconcile_judgement j ON j.proposal = p.id
+impl OpenConflicts {
+    /// The open contradictions of `store` now.
+    ///
+    /// # Errors
+    ///
+    /// SQLite errors.
+    pub fn read(store: &Store) -> Result<Self, StoreError> {
+        let mut open = HashMap::new();
+        let mut rows = store.conn().prepare(
+            "SELECT p.fact_id, p.conflicts_with, j.note
+             FROM reconcile_judgement j CROSS JOIN edge_proposal p ON p.id = j.proposal
              WHERE p.status = 'queued' AND p.reason = 'contradiction'
-               AND (p.fact_id = ?1 OR p.conflicts_with = ?1)
-             ORDER BY p.id LIMIT 1",
-            [&id.0],
-            |r| {
-                Ok(Conflict {
-                    other: FactId(r.get(0)?),
-                    note: r.get(1)?,
-                })
-            },
-        )
-        .optional()?)
+               AND p.fact_id IS NOT NULL AND p.conflicts_with IS NOT NULL
+             ORDER BY p.id, j.id",
+        )?;
+        let mut rows = rows.query([])?;
+        while let Some(r) = rows.next()? {
+            let (fact, other): (String, String) = (r.get(0)?, r.get(1)?);
+            let note: Option<String> = r.get(2)?;
+            for (id, other) in [(&fact, &other), (&other, &fact)] {
+                open.entry(id.clone()).or_insert_with(|| Conflict {
+                    other: FactId(other.clone()),
+                    note: note.clone(),
+                });
+            }
+        }
+        Ok(Self(open))
+    }
+
+    /// The open contradiction `id` is part of, the oldest first.
+    #[must_use]
+    pub fn of(&self, id: &FactId) -> Option<&Conflict> {
+        self.0.get(&id.0)
+    }
 }
 
 /// One row of `reconcile_judgement` that is a change.

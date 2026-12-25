@@ -6,6 +6,8 @@
 
 mod support;
 
+use std::collections::HashMap;
+
 use paseka_garden::api::{ApiError, Garden};
 use paseka_garden::edge::{Edge, EdgeConfig, Hinted, proof_count};
 use paseka_garden::model::FactId;
@@ -452,6 +454,63 @@ fn an_undo_in_the_second_of_the_verdict_leaves_the_restored_fact_current() {
 /// A supersede the rank rule forbids (an agent against the owner) is recorded as a
 /// contradiction: an open digest item with the judge's note, which a search marks on both facts,
 /// and which nobody is pushed; an undo withdraws it and keeps the pair.
+/// A page of the judge's queue marks each of its facts from one read of the open contradictions:
+/// both sides of each, a fact in two of them with the older one, and no other fact.
+#[test]
+fn a_page_of_the_queue_marks_every_fact_in_an_open_contradiction_with_its_oldest() {
+    let mut g = lexical_garden(&[], &[]);
+    let agent = c7::SourceKind::Agent;
+    let tea = write(&mut g, "Ada drinks only tea.", c7::SourceKind::Owner, T0);
+    let mut later = Vec::new();
+    for (n, (text, note)) in [
+        ("Ada drinks coffee.", "tea vs coffee"),
+        ("Ada drinks cocoa.", "tea vs cocoa"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let at = T0 + DAY * (2 * i64::try_from(n).unwrap() + 1);
+        let fact = write(&mut g, text, agent, at);
+        assert!(hint(&mut g, &fact, at + 1).contains(&tea));
+        let verdicts = vec![verdict(&tea, c7::ReconcileRelation::Contradiction, note)];
+        done(&mut g, vec![(fact.clone(), verdicts)], at + DAY);
+        later.push(fact);
+    }
+    let water = write(&mut g, "Ada drinks water.", agent, T0 + 10 * DAY);
+    let page = g
+        .garden_reconcile_take(
+            &c7::ReconcileTakeRequest {
+                limit: None,
+                after: None,
+                hint: None,
+            },
+            T0 + 10 * DAY + 1,
+        )
+        .unwrap()
+        .items;
+    let item = page
+        .iter()
+        .find(|i| i.fact.fact_id.as_deref() == Some(water.as_str()))
+        .unwrap();
+    assert_eq!(item.fact.disputed, None);
+    let marks: HashMap<_, _> = item
+        .hints
+        .iter()
+        .map(|h| (h.fact_id.clone().unwrap(), h.conflicts_with.clone()))
+        .collect();
+    let expected = [
+        (tea.clone(), Some(later[0].clone())),
+        (later[0].clone(), Some(tea.clone())),
+        (later[1].clone(), Some(tea)),
+    ];
+    assert_eq!(marks, HashMap::from(expected));
+    let note = |id: &str| {
+        let fact = item.hints.iter().find(|h| h.fact_id.as_deref() == Some(id));
+        fact.unwrap().conflict_note.clone()
+    };
+    assert_eq!(note(&later[1]).as_deref(), Some("tea vs cocoa"));
+}
+
 #[test]
 fn a_supersede_the_rank_forbids_is_recorded_as_a_contradiction_search_shows() {
     let mut g = lexical_garden(&[], &[]);

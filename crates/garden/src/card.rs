@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::api::{ApiError, as_f64, json_len, wire_source};
 use crate::decisions::OWNER as BY_OWNER;
 use crate::edge::{Edge, EdgeConfig, proposal_name, stated_at};
-use crate::judge;
+use crate::judge::{self, OpenConflicts};
 use crate::model::{Entity, EntityId, EntityKind, Fact, FactId, UnixTime};
 use crate::people::{CLOSE, ENVELOPE, IMPORTANT, MAX_PAGE_BYTES};
 use crate::person::{self, NEWEST, takes};
@@ -128,7 +128,7 @@ fn card(
         .map(|f| f.0)
         .collect();
     let window = among(&format!("f.attribute IS NULL AND NOT {CHECKED}"))?;
-    let conflicts = judge::any_open_conflict(store)?;
+    let conflicts = OpenConflicts::read(store)?;
     let mut out = c7::PersonCard {
         owner: e.id.0 == store::OWNER,
         entity: e.id.0,
@@ -143,7 +143,7 @@ fn card(
     (out.aliases, _) = person::aliases(&mut room, e.aliases)?;
     let mut read = 0;
     for id in core.iter().chain(window.iter().take(limit)) {
-        let fact = wired(store, id, !fresh.contains(&id.0), conflicts)?;
+        let fact = wired(store, id, !fresh.contains(&id.0), &conflicts)?;
         if !takes(&mut room, serde_json::to_vec(&fact))? {
             break;
         }
@@ -159,7 +159,7 @@ fn wired(
     store: &Store,
     id: &FactId,
     checked: bool,
-    conflicts: bool,
+    conflicts: &OpenConflicts,
 ) -> Result<c7::CardFact, ApiError> {
     let fact = person::found(store, id)?;
     Ok(c7::CardFact {
@@ -416,8 +416,9 @@ pub(crate) fn question(store: &Store) -> Result<c7::CardQuestionResponse, ApiErr
     let name = store
         .entity(&EntityId(q.entity.clone()))?
         .map_or_else(|| q.entity.clone(), |e| e.name);
+    let conflicts = OpenConflicts::read(store)?;
     let second = match &q.other {
-        Some(id) => Some(wired(store, id, true, true)?),
+        Some(id) => Some(wired(store, id, true, &conflicts)?),
         None => None,
     };
     Ok(c7::CardQuestionResponse {
@@ -427,7 +428,7 @@ pub(crate) fn question(store: &Store) -> Result<c7::CardQuestionResponse, ApiErr
             name,
             relation: q.relation,
             note: q.note,
-            first: wired(store, &q.fact, true, true)?,
+            first: wired(store, &q.fact, true, &conflicts)?,
             second,
             asked_at: as_f64(q.asked_at),
         }),
