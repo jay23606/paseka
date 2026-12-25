@@ -69,7 +69,7 @@ in that computer's browser. The bot's reply says so when its link is a loopback 
 ## Today, the calendar, Agents and Plugins
 
 The dashboard has one dark look and its sections on top: Today with the count of what waits for
-you, Goals, People, Agents, Plugins and Settings. The calendar opens from Today, a plugin's page from Plugins.
+you, Goals, People, Me, Agents, Plugins and Settings. The calendar opens from Today, a plugin's page from Plugins.
 
 Today is your day: the date, the link to the calendar and one line (what is due today and tomorrow,
 the questions waiting), then a row of tiles for today's food, steps, sleep and weight. A tile has the
@@ -136,8 +136,8 @@ person, which lead to Goals. Below, folded and counted, are:
   which says how many it leaves out. When the server gave only a part of the values, that list says that
   some of its facts may belong here.
 
-Your own tile stands among the others and says that it is you. It opens the same page as "Me" on top of
-People: your card, where what is known now is grouped as main, documents, health, money, tastes and other,
+Your own tile stands among the others and says that it is you. It opens the same page as the section
+Me: your card, where what is known now is grouped as main, documents, health, money, tastes and other,
 a group without values left out. It has no goals, since they are all yours. When the garden has no entry
 about you, the page says so.
 

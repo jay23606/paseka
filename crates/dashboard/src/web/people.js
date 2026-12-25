@@ -149,9 +149,6 @@ window.PasekaPeople = function (app) {
   function renderPeople(query) {
     const main = app.page(t('nav_people'));
     main.setAttribute('data-page', 'people');
-    const head = main.querySelector('.page-head');
-    head.classList.add('has-link');
-    head.appendChild(h('a.btn.btn-small.people-me', { href: personHref(OWNER), text: t('people_me') }));
     let asked = (query || '').trim();
     let newest = null;
     let timer = null;
@@ -408,7 +405,7 @@ window.PasekaPeople = function (app) {
   // rest, so neither waits for the other or hides it. The owner, whom no goal is linked to, has their values by topic
   // and no goals.
   function renderPerson(id) {
-    const main = app.page(t(id === OWNER ? 'people_me' : 'person_title'));
+    const main = app.page(t(id === OWNER ? 'nav_me' : 'person_title'));
     main.setAttribute('data-page', 'person');
     const head = main.querySelector('.page-head');
     const body = h('div.person-card');
@@ -441,5 +438,5 @@ window.PasekaPeople = function (app) {
     }, failure('person_failed', id === OWNER ? 'person_you_unknown' : null));
   }
 
-  return { firstPath: firstPath, personLink: personLink, renderPeople: renderPeople, renderPerson: renderPerson };
+  return { OWNER: OWNER, firstPath: firstPath, personHref: personHref, personLink: personLink, renderPeople: renderPeople, renderPerson: renderPerson };
 };
