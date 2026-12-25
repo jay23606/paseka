@@ -317,7 +317,7 @@
     if (!state.session) return;
     V.append(foot, [
       h('span.foot-version', { text: t('version', { v: state.session.version }) }),
-      h('button.linkish', { type: 'button', text: t('logout'), onclick: logout }),
+      logoutButton('button.linkish'),
     ]);
   }
 
@@ -1911,7 +1911,7 @@
     ]);
 
     const session = block(t('set_session'), '.blk-session');
-    V.append(session, [h('p.muted', { text: t('set_session_text') }), h('button.btn', { type: 'button', text: t('logout'), onclick: logout })]);
+    V.append(session, [h('p.muted', { text: t('set_session_text') }), logoutButton('button.btn')]);
     main.appendChild(h('div.cols', null, h('div.col', null, time, goals), h('div.col', null, browser, server, session)));
   }
 
@@ -2931,8 +2931,19 @@
     });
   }
 
-  function logout() {
-    api('POST', '/api/logout', {}).then(function () { showLogin(); }, function () { showLogin(); });
+  // "Sign out" with its status line: the sign-in page comes only once the server has ended the session, or has none.
+  function logoutButton(spec) {
+    const note = h('span.small.form-status', { role: 'status' });
+    const button = h(spec, { type: 'button', text: t('logout'), onclick: function () {
+      button.disabled = true;
+      note.textContent = '';
+      api('POST', '/api/logout', {}).then(function () { showLogin(); }, function (err) {
+        if (err.status === 401) { showLogin(); return; }
+        button.disabled = false;
+        note.textContent = t('logout_failed', { m: err.message });
+      });
+    } });
+    return [button, ' ', note];
   }
 
   // ---------- routing ----------

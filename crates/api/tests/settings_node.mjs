@@ -158,6 +158,22 @@ const tests = {
     assert.equal(c.targets('/api/models').filter(function (x) { return x === '/api/models'; }).length, 1);
   },
 
+  async 'Sign out: a failure keeps the page and says so, a success and an ended session show the sign-in page'() {
+    let result = refusal(502, 'internal', 'the service is down');
+    const c = await openClient(process.argv[2], '#/settings', function (method, target) {
+      return target === '/api/logout' ? result : { body: structuredClone(ANSWERS[target]) };
+    });
+    const signIn = function () { return c.main.querySelector('pre.command') !== null; };
+    for (const root of [c.main, c.window.document.getElementById('foot')]) {
+      await c.pressIn(root, 'Sign out');
+      assert.ok(!signIn(), 'the page stays');
+      assert.ok(root.textContent.includes('Signing out failed, the session goes on: the service is down'), root.textContent);
+    }
+    result = refusal(401, 'session', 'no session');
+    await c.pressIn(c.main, 'Sign out');
+    assert.ok(signIn(), 'an ended session leads to the sign-in page');
+  },
+
   async 'a prompt: a new text, the factory text, an earlier version and both answers to a proposal'() {
     const base = '/api/core-prompts/persona';
     assert.deepEqual(await written('#/settings/secretary/_core/persona', async function (p) {

@@ -17,6 +17,7 @@ window.PasekaI18n = (function () {
       loading: 'Загружаю…',
       read_again: 'Попробовать ещё раз',
       logout: 'Выйти',
+      logout_failed: 'Выйти не получилось, сеанс не завершён: {m}',
       version: 'Версия {v}',
 
       login_title: 'Вход',
@@ -720,6 +721,7 @@ window.PasekaI18n = (function () {
       loading: 'Loading…',
       read_again: 'Try again',
       logout: 'Sign out',
+      logout_failed: 'Signing out failed, the session goes on: {m}',
       version: 'Version {v}',
 
       login_title: 'Sign in',
