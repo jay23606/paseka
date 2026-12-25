@@ -1,7 +1,8 @@
 // Port: THIRD_PARTY_NOTICES.md#ref-agent
 //! The C6 server of `paseka-engine serve` (ADR-0008, ADR-0028): HTTP/1.1 JSON over a Unix
 //! socket, one request per connection, answered on the accepting thread except a held
-//! `turn_events` or `inbox_turns`, which waits on a thread of its own (ADR-0031, ADR-0036). A
+//! `turn_events` or `inbox_turns` and every `day_meetings`, which wait on a thread of their own
+//! (ADR-0031, ADR-0036, ADR-0194). A
 //! session runs one turn at a time on a thread of its own and queues the turns submitted
 //! meanwhile; turns of different sessions run at the same time. `interrupt` stops the running
 //! turn at once; `inject` records an inbox event in the journal and starts its turn in the free
@@ -18,7 +19,8 @@
 //! id, and `steer_turn` queues a steer for a running turn's next model request (ADR-0140).
 //! The journal's record of a detached turn answers for it once memory no longer holds it, and
 //! [`lose_detached`] ends `lost` at the start every one a stop left running. `day_summary`
-//! answers the stored summary of a past day or has the runner start writing it (ADR-0188). A
+//! answers the stored summary of a past day or has the runner start writing it (ADR-0188), and
+//! `day_meetings` the meetings of a date from the connected calendar (ADR-0194). A
 //! stop drains the server ([`Stopper::drain`], ADR-0170): no turn starts any more, the running
 //! turns go on to their end within a bound and the attached ones still running then are
 //! interrupted, a queued turn is handed back unstarted, and the outcome of each ended turn and
@@ -49,8 +51,8 @@ use paseka_contracts::config::Language;
 use paseka_contracts::generated::c4g::{Message, Role};
 use paseka_contracts::generated::c6::{
     Ack, AnswerDetachedRequest, CorePromptDecideRequest, CorePromptHistory, CorePromptRequest,
-    CorePromptRestoreRequest, CorePromptSetRequest, CorePrompts, DaySummaryAnswer,
-    DaySummaryRequest, Delivery, DeliveryReport, DetachedTurn as DetachedStatus,
+    CorePromptRestoreRequest, CorePromptSetRequest, CorePrompts, DayMeetings, DayMeetingsRequest,
+    DaySummaryAnswer, DaySummaryRequest, Delivery, DeliveryReport, DetachedTurn as DetachedStatus,
     DetachedTurnRequest, DetachedTurnState, DraftBugReport, DraftBugReportRequest, Empty,
     Error as WireError, ErrorCode, IdleStatus, InboxTurns, InboxTurnsRequest, InjectRequest,
     InjectResponse, InterruptRequest, InterruptResponse, JobResults, JobResultsRequest, JobsDone,
@@ -566,6 +568,21 @@ pub trait Runner: Send + Sync {
         ))
     }
 
+    /// The owner's meetings of one date (C6 `day_meetings`, ADR-0194), or its error class and
+    /// message; called on a thread of its own. A runner without a calendar answers `not_found`.
+    ///
+    /// # Errors
+    /// The error class and message of the C6 `Error` reply.
+    fn day_meetings(
+        &self,
+        _request: &DayMeetingsRequest,
+    ) -> Result<DayMeetings, (ErrorCode, String)> {
+        Err((
+            ErrorCode::NotFound,
+            "this runtime reads no calendar".to_owned(),
+        ))
+    }
+
     /// The answer to one call on the core's prompts (C6 `core_prompts`, `core_prompt`,
     /// `core_prompt_set`, `core_prompt_restore`, `core_prompt_decide`; ADR-0138), or its error
     /// class and message. A runner without a prompts store answers `not_found`.
@@ -800,6 +817,7 @@ pub fn is_route_alias(text: &str) -> bool {
 enum Method {
     AnswerDetached,
     CorePrompt(PromptMethod),
+    DayMeetings,
     DaySummary,
     DetachedTurn,
     DraftBugReport,
@@ -1717,7 +1735,8 @@ impl Server {
     /// Serves one accepted connection: checks the peer uid before reading, then reads one
     /// request, answers it with `Connection: close` and closes. A connection that fails or
     /// times out is closed without an answer. A `turn_events` or `inbox_turns` that has to wait
-    /// is answered from a thread of its own, which holds the connection until then.
+    /// and every `day_meetings` is answered from a thread of its own, which holds the connection
+    /// until then.
     pub fn serve(&self, stream: &UnixStream) {
         let answer = match rustix::net::sockopt::socket_peercred(stream) {
             Ok(cred) if cred.uid.as_raw() == self.uid => self.answer(stream),
@@ -1876,7 +1895,8 @@ impl Server {
     }
 
     /// Runs `method` on its input `body` before `deadline`; `Err` is a C6 `Error` reply and
-    /// none is a `turn_events` or `inbox_turns` whose answer is written to `stream` elsewhere.
+    /// none is a `turn_events`, `inbox_turns` or `day_meetings` whose answer is written to `stream`
+    /// elsewhere.
     fn dispatch(
         &self,
         method: Method,
@@ -1905,6 +1925,7 @@ impl Server {
             | Method::AnswerDetached => {
                 return self.handle(method, input).map(Some);
             }
+            Method::DayMeetings => return self.day_meetings(stream, input),
             Method::DaySummary => return self.day_summary(input).map(Some),
             Method::DraftBugReport => {
                 let request: DraftBugReportRequest =
@@ -1980,6 +2001,30 @@ impl Server {
         }
         .map_err(|_| error(ErrorCode::Internal, "answer does not serialize"))?;
         Ok(Some((200, out)))
+    }
+
+    /// Has a thread of its own ask the runner for the meetings of `input` and answer `stream`, as
+    /// the calendar may take seconds.
+    fn day_meetings(&self, stream: &UnixStream, input: Value) -> Result<Option<Reply>, Reply> {
+        let request: DayMeetingsRequest =
+            serde_json::from_value(input).map_err(|_| invalid_body())?;
+        let failed = |_: io::Error| error(ErrorCode::Internal, "cannot hold the answer");
+        let held = stream.try_clone().map_err(failed)?;
+        let (shared, timeout) = (Arc::clone(&self.shared), self.timeout);
+        std::thread::Builder::new()
+            .name("day-meetings".to_owned())
+            .spawn(move || {
+                let reply = match shared.runner.day_meetings(&request) {
+                    Ok(answer) => serde_json::to_vec(&answer).map_or_else(
+                        |_| error(ErrorCode::Internal, "answer does not serialize"),
+                        |out| (200, out),
+                    ),
+                    Err((code, message)) => error(code, &message),
+                };
+                send(&held, &reply, timeout);
+            })
+            .map_err(failed)?;
+        Ok(None)
     }
 
     /// The `200` answer of `day_summary` with its `input`, or its C6 error (ADR-0188).
@@ -3702,6 +3747,7 @@ fn method(line: &str) -> Result<Method, Reply> {
         Some("core_prompt_set") => Method::CorePrompt(PromptMethod::Set),
         Some("core_prompt_restore") => Method::CorePrompt(PromptMethod::Restore),
         Some("core_prompt_decide") => Method::CorePrompt(PromptMethod::Decide),
+        Some("day_meetings") => Method::DayMeetings,
         Some("day_summary") => Method::DaySummary,
         Some("detached_turn") => Method::DetachedTurn,
         Some("draft_bug_report") => Method::DraftBugReport,

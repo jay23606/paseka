@@ -814,11 +814,11 @@
         },
         "args": {
           "type": "object",
-          "description": "The tool's arguments as the model gave them, without `confirm`."
+          "description": "The tool's arguments as the model gave them, without `confirm`; of a call the engine makes itself for C6 `day_meetings`, the window and limit it sets."
         },
         "turn": {
           "type": "string",
-          "description": "The engine's id of the owner turn that makes the call, `<session>:<turn>`. A confirmation is taken only in a later turn than the one that was gated.",
+          "description": "The engine's id of the owner turn that makes the call, `<session>:<turn>`; `0:0`, which no turn has, for a call outside a turn. A confirmation is taken only in a later turn than the one that was gated.",
           "minLength": 1,
           "maxLength": 64
         },
@@ -841,7 +841,7 @@
       "properties": {
         "result": {
           "type": "object",
-          "description": "The tool's answer."
+          "description": "The tool's answer. Of `calendar_events`: the `events`, each with `summary`, `start` and `end` (RFC 3339 times, or dates for an all-day event, whose end is the day after its last) and `location`, a field without a value null, and `more`, whether the window holds events beyond them."
         },
         "untrusted": {
           "type": "boolean",
@@ -850,6 +850,10 @@
         "error": {
           "type": "string",
           "description": "Why the call failed, naming the call or the refusal, never a secret."
+        },
+        "no_grant": {
+          "type": "boolean",
+          "description": "True beside `error` when the runner read its stash and no Google grant of the owner is stored there, so that no call can pass; absent otherwise, a stash that cannot be read included."
         }
       },
       "minProperties": 1,

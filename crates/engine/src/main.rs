@@ -55,7 +55,8 @@ use paseka_engine::trace::{self, Trace};
 use paseka_engine::wire::c6::{ProviderSignals, TurnOutcome};
 use paseka_engine::wire::c8::Session;
 use paseka_engine::{
-    day_summary, events, executor, garden, goals, hive, night, provider_signals, window,
+    day_meetings, day_summary, events, executor, garden, goals, hive, night, provider_signals,
+    window,
 };
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 
@@ -948,6 +949,22 @@ impl Runner for Turns {
                 format!("day summaries: {e}"),
             )),
         }
+    }
+
+    fn day_meetings(
+        &self,
+        request: &paseka_engine::wire::c6::DayMeetingsRequest,
+    ) -> Result<paseka_engine::wire::c6::DayMeetings, (paseka_engine::wire::c6::ErrorCode, String)>
+    {
+        let settings = self
+            .config
+            .text(config::TIMEZONE, &env)
+            .map_err(|e| e.to_string())
+            .and_then(|name| zone(name.as_deref()).map_err(|e| format!("time zone: {e}")))
+            .and_then(|zone| {
+                day_meetings::Settings::read(&self.config, &env, zone).map_err(|e| e.to_string())
+            });
+        day_meetings::answer(settings, request)
     }
 
     fn core_prompts(
