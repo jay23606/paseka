@@ -534,7 +534,7 @@ pub(crate) fn apply_pair(
         return Ok(nothing(open));
     }
     let mut applied = Applied {
-        sourced: true,
+        rests: Rests::Sources,
         ..Applied::default()
     };
     let did = applied.apply(edge, fact, candidate, v, now)?;
@@ -566,8 +566,18 @@ struct Applied {
     disputed: bool,
     superseded: bool,
     merged: bool,
-    /// Whether the verdicts were checked against the sources, so [`said_later`] decides too.
-    sourced: bool,
+    /// What a supersede rests on.
+    rests: Rests,
+}
+
+/// What lets a supersede stand.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Rests {
+    /// The rank and the dates of the facts ([`supersedes`]).
+    #[default]
+    Rank,
+    /// Their sources, which were read, so [`said_later`] is enough too.
+    Sources,
 }
 
 impl Applied {
@@ -617,7 +627,9 @@ impl Applied {
                 Did::of(c7::ReconcileApplied::NotApplied, None)
             }
             c7::ReconcileRelation::Supersedes => {
-                if supersedes(fact, &hint) || (self.sourced && said_later(fact, &hint)) {
+                if supersedes(fact, &hint)
+                    || (self.rests == Rests::Sources && said_later(fact, &hint))
+                {
                     edge.retract(&hint_id, id, true, now)?;
                     self.superseded = true;
                     Did::of(c7::ReconcileApplied::Superseded, None)
