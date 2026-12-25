@@ -558,12 +558,14 @@ def merges(bed: Bed) -> str:
             or len(pairs) != 2 or any(p["decision"] != "same" or "outcome" in p for p in pairs)
             or lines[-1]["type"] != "total" or lines[-1]["merged"] != 0):
         raise Failure(f"merge-pass dry run: {out}: {lines}")
-    if bed.gateway.count() - before != 1 or bed.garden("merge_review", {})["merges"]:
-        raise Failure(f"the dry run merged: {bed.garden('merge_review', {})}")
+    # One call for both pairs, then one about each alone, since both are judged `same`.
+    if bed.gateway.count() - before != 3 or bed.garden("merge_review", {})["merges"]:
+        raise Failure(f"the dry run: {bed.gateway.count() - before} calls, "
+                      f"{bed.garden('merge_review', {})}")
 
     before = bed.gateway.count()
     _, total = bed.night("--stage", "e")
-    if (bed.gateway.count() - before, total["merge_judged"], total["merged_entities"]) != (1, 2, 2):
+    if (bed.gateway.count() - before, total["merge_judged"], total["merged_entities"]) != (3, 2, 2):
         raise Failure(f"stage e: {bed.gateway.count() - before} calls, {total}")
     review = bed.garden("merge_review", {})["merges"]
     joined = {(m["from"]["entity"], m["into"]["entity"]) for m in review}
