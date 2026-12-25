@@ -388,19 +388,55 @@
     return known === key ? t('wait_other', { c: c }) : known;
   }
 
+  // Agents' three columns, and the hive's columns that go into another one than "waiting".
+  const AGENT_COLUMNS = ['working', 'waiting', 'done'];
+  const AGENT_COLUMN_OF = { working: 'working', check: 'working', done: 'done' };
+
+  // The hive waits for the owner's answer only by this cause; every other wait is the agents' own.
+  function waitsForOwner(card) { return Boolean(card.wait) && card.wait.cause === 'owner'; }
+
+  // The cards of the board's answer in `AGENT_COLUMNS`, each with the key of its own column, and the server's counts.
+  // First come the cards that wait for the owner, last those that only wait for a free agent; among the done ones,
+  // those of `doneToday` (Home's `done`): the board keeps only its newest done cards, the hive's housekeeping included.
+  function agentColumns(board, doneToday) {
+    const columns = AGENT_COLUMNS.map(function (key) { return { key: key, count: 0, cards: [] }; });
+    (board.columns || []).forEach(function (col) {
+      const to = columns[AGENT_COLUMNS.indexOf(AGENT_COLUMN_OF[col.key] || 'waiting')];
+      to.count += col.count;
+      (col.cards || []).forEach(function (card) { to.cards.push({ key: col.key, card: card }); });
+    });
+    const waiting = columns[1];
+    const done = columns[2];
+    const rank = function (x) { return waitsForOwner(x.card) ? 0 : x.key === 'queue' ? 2 : 1; };
+    waiting.cards.sort(function (x, y) { return rank(x) - rank(y); });
+    const idOf = function (x) { return x.card.id; };
+    const open = columns[0].cards.concat(waiting.cards).map(idOf);
+    const today = doneToday.filter(function (x) { return open.indexOf(x.id) < 0; }).map(function (x) {
+      return done.cards.find(function (y) { return idOf(y) === x.id; }) || { key: 'done', card: x };
+    });
+    const first = today.map(idOf);
+    done.cards = today.concat(done.cards.filter(function (x) { return first.indexOf(idOf(x)) < 0; }));
+    // Home may have read a newer snapshot than the board.
+    done.count = Math.max(done.count, done.cards.length);
+    return columns;
+  }
+
+  // A card of the board, `key` its column in the board's answer.
   function boardCard(card, key) {
-    const doing = key === 'waiting' ? waitText(card.wait)
+    const own = waitsForOwner(card);
+    const doing = key === 'working' ? t('board_doing_running')
       : key === 'check' ? t(card.state === 'review' ? 'board_doing_review' : 'board_doing_check')
-        : t('board_doing_' + (key === 'working' ? 'running' : key));
+        : key === 'done' ? t('board_doing_done')
+          : waitText(card.wait) || (key === 'queue' ? t('board_doing_queue') : cardStateText(card.state));
     const reason = card.wait && card.wait.reason ? card.wait.reason : '';
     const waitsFor = card.wait && Array.isArray(card.wait.cards) && card.wait.cards.length ? card.wait.cards.join(', ') : '';
     let time = '';
     if (key === 'done') time = [card.finished_local ? t('board_finished', { t: whenText(card.finished_local) }) : '', card.took_s !== undefined ? t('board_took', { d: duration(card.took_s) }) : ''].filter(Boolean).join(', ');
-    else if (card.for_s !== undefined) time = t(key === 'waiting' || key === 'queue' ? 'board_waits' : 'board_for', { d: duration(card.for_s) });
+    else if (card.for_s !== undefined) time = t(AGENT_COLUMN_OF[key] ? 'board_for' : 'board_waits', { d: duration(card.for_s) });
     const meta = [card.step ? t('board_step', { s: card.step }) : '', card.round ? t('board_round', { r: card.round }) : '', card.id].filter(Boolean).join(' · ');
-    return h('li.bcard.bcard-' + key, { 'data-card': card.id },
+    return h('li.bcard' + (own ? '.is-owner' : AGENT_COLUMN_OF[key] ? '.bcard-' + key : ''), { 'data-card': card.id },
       h('p.bcard-title', null, h('a.bcard-open', { href: '#/board/' + encodeURIComponent(card.id), text: card.title || card.id })),
-      h('p.bcard-doing', { text: doing }),
+      h('p.bcard-doing' + (own ? '.bcard-label' : ''), { text: doing }),
       reason ? h('p.bcard-reason.small.muted', { text: reason, title: reason }) : null,
       waitsFor ? h('p.bcard-reason.small.muted', { text: waitsFor }) : null,
       time ? h('p.bcard-time.small', { text: time }) : null,
@@ -484,7 +520,7 @@
     if (boardTimer) { window.clearInterval(boardTimer); boardTimer = null; }
     const main = page(t('card_loading'));
     main.setAttribute('data-page', 'card');
-    const crumb = h('p.crumb', null, h('a', { href: '#/board', text: t('card_back') }));
+    const crumb = h('p.crumb', null, h('a', { href: '#/agents', text: t('card_back') }));
     const body = h('div.card-view', null, h('p.muted', { text: t('loading') }));
     V.append(main, [crumb, body]);
     api('GET', '/api/board/card/' + encodeURIComponent(id)).then(function (card) {
@@ -573,84 +609,90 @@
     return (parts[0] === 'agents' || parts[0] === 'board') && !parts[1];
   }
 
-  // "Done today" and "next" of the agents (`/api/home`'s `done` and `next`), moved off Today with the board. While the
-  // server reads a newer board snapshot (`board_refreshing`), they are asked again once, two seconds later.
-  function agentsLists(main) {
-    const done = block(t('home_done'), '.blk-done');
-    const next = block(t('home_next'), '.blk-next');
-    const doneBox = h('div.home-box', null, h('p.muted', { text: t('loading') }));
-    const nextBox = h('div.home-box');
-    done.appendChild(doneBox);
-    next.appendChild(nextBox);
-    main.appendChild(h('div.agents-lists', null, done, next));
+  // The schedule and what comes next (`/api/home`'s `next`), folded; a list the hive could not give says so outside the
+  // fold, and on an install without one there is neither. `onDone` gets Home's `done`. While the server reads a newer
+  // board snapshot (`board_refreshing`), both are asked again once, two seconds later.
+  function agentsNext(main, onDone) {
+    const refused = h('p.notice.notice-warn', { text: t('home_unavailable') });
+    const count = h('span.bcol-count');
+    const box = h('div.home-box');
+    const fold = h('details.blk.agents-next', null, h('summary.bcol-head', null, h('span', { text: t('home_next') }), count), box);
+    refused.hidden = true;
+    fold.hidden = true;
+    V.append(main, [refused, fold]);
     const draw = function (home) {
-      [[done, doneBox, home.done, home.done_reason, 'home_done_none'], [next, nextBox, home.next, home.next_reason, 'home_next_none']].forEach(function (five) {
-        const blockEl = five[0];
-        const box = five[1];
-        const entries = five[2];
-        V.clear(box);
-        blockEl.hidden = false;
-        if (Array.isArray(entries)) {
-          box.appendChild(entries.length ? V.fold(h('ul.plain-list.home-list'), entries.map(homeItem), 5) : h('p.empty', { text: t(five[4]) }));
-        } else if (five[3] === 'unavailable') {
-          box.appendChild(h('p.muted', { text: t('home_unavailable') }));
-        } else {
-          // Nothing gives this list on this install: the block is left out.
-          blockEl.hidden = true;
-        }
-      });
+      const entries = home.next;
+      const listed = Array.isArray(entries);
+      refused.hidden = home.next_reason !== 'unavailable' && home.done_reason !== 'unavailable';
+      fold.hidden = !listed;
+      V.clear(box);
+      if (listed) {
+        count.textContent = String(entries.length);
+        box.appendChild(entries.length ? h('ul.plain-list.home-list', null, entries.map(homeItem)) : h('p.empty', { text: t('home_next_none') }));
+      }
+      onDone(Array.isArray(home.done) ? home.done : []);
     };
     api('GET', '/api/home').then(function (home) {
       draw(home);
       if (home.board_refreshing) {
         window.setTimeout(function () {
-          if (!onAgents() || !doneBox.isConnected) return;
+          if (!onAgents() || !box.isConnected) return;
           api('GET', '/api/home').then(draw, function () {});
         }, 2000);
       }
     }, function (err) {
-      if (err.status === 401) return;
-      V.clear(doneBox);
-      doneBox.appendChild(h('p.muted', { text: t('home_unavailable') }));
-      next.hidden = true;
+      if (err.status !== 401) refused.hidden = false;
     });
   }
 
-  // Agents (ADR-0187): what the agents did today and do next, and the hive's board, moved off Today.
+  // Agents (ADR-0130 section 8): the hive's board in three columns, and under them what comes next.
   function renderBoard() {
     const main = page(t('board_title'));
     main.setAttribute('data-page', 'agents');
-    agentsLists(main);
     if (!state.session.board) {
       main.appendChild(h('p.notice', { text: t('board_not_configured') }));
       return;
     }
     const status = h('p.small.muted.board-status', { role: 'status' });
+    const head = main.querySelector('.page-head');
+    head.classList.add('has-link');
+    head.appendChild(status);
     const grid = h('div.board', null, h('p.muted', { text: t('loading') }));
-    V.append(main, [status, grid]);
+    main.appendChild(grid);
+    let board = null;
+    let doneToday = [];
+    const show = function () {
+      if (!board) return;
+      V.clear(grid);
+      agentColumns(board, doneToday).forEach(function (col) {
+        const cards = col.cards.map(function (x) { return boardCard(x.card, x.key); });
+        const own = col.cards.filter(function (x) { return waitsForOwner(x.card); }).length;
+        grid.appendChild(h('section.bcol.bcol-' + col.key, { 'aria-label': t('board_col_' + col.key) },
+          h('h2.bcol-head', null, h('span', { text: t('board_col_' + col.key) }),
+            own ? h('span.due.due-today', { text: t('board_for_owner', { n: own }) }) : null,
+            h('span.bcol-count', { text: String(col.count) })),
+          cards.length ? V.fold(h('ul.bcol-list'), cards, col.key === 'done' ? 8 : 30) : h('p.empty.small', { text: t('board_empty') })));
+      });
+    };
     let again = null;
     const draw = function () {
       if (!onAgents()) return;
-      api('GET', '/api/board').then(function (board) {
-        V.clear(grid);
+      api('GET', '/api/board').then(function (answer) {
+        board = answer;
         // How old the snapshot on screen is, in words: a clock time looks current however old it is.
         status.textContent = t(board.refreshing ? 'board_updating' : 'board_updated', { d: duration(board.age_s) });
         // The server answered with its last snapshot and is reading a newer one: ask again soon.
         if (board.refreshing && !again) again = window.setTimeout(function () { again = null; draw(); }, 2000);
-        (board.columns || []).forEach(function (col) {
-          const cards = (col.cards || []).map(function (card) { return boardCard(card, col.key); });
-          const list = h('ul.bcol-list');
-          const body = cards.length ? V.fold(list, cards, col.key === 'done' ? 8 : 30) : h('p.empty.small', { text: t('board_empty') });
-          grid.appendChild(h('section.bcol.bcol-' + col.key, { 'aria-label': t('board_col_' + col.key) },
-            h('h2.bcol-head', null, h('span', { text: t('board_col_' + col.key) }), h('span.bcol-count', { text: String(col.count) })),
-            body));
-        });
+        show();
       }, function (err) {
         if (err.status === 401) return;
+        board = null;
+        status.textContent = '';
         V.clear(grid);
         grid.appendChild(h('p.notice', { text: err.code === 'not_configured' ? t('board_not_configured') : t('board_unavailable') }));
       });
     };
+    agentsNext(main, function (done) { doneToday = done; show(); });
     draw();
     if (boardTimer) window.clearInterval(boardTimer);
     boardTimer = window.setInterval(function () {
@@ -1434,8 +1476,7 @@
   }
 
   function toggleSwitch(p, onDone) {
-    const id = 'sw-' + p.name;
-    const input = h('input.switch', { type: 'checkbox', role: 'switch', id: id, checked: p.enabled });
+    const input = h('input.switch', { type: 'checkbox', role: 'switch', id: 'sw-' + p.name, 'aria-label': p.title, checked: p.enabled });
     input.addEventListener('change', function () {
       const want = input.checked;
       input.disabled = true;
@@ -1451,46 +1492,99 @@
     return input;
   }
 
-  function pluginCard(p) {
+  // A plugin's tile: its name, a link while `href(p)` gives an address, its switch, `days` when given, what it does and
+  // `meta`. `changed` gets the plugin's fresh entry after the switch.
+  function pluginTile(p, href, days, meta, changed) {
     const note = h('p.fn-note', { role: 'status' });
-    const stateText = h('span.fn-state' + (p.enabled ? '.is-on' : ''), { text: p.enabled ? t('fn_on') : t('fn_off') });
+    const name = h('h3.fn-name');
+    const stateText = h('span.fn-state');
+    const tile = h('li.fn' + (p.class === 'developer' ? '.fn-dev' : ''), { 'data-plugin': p.name });
+    const draw = function (now) {
+      const to = href(now);
+      V.clear(name);
+      name.appendChild(to ? h('a.fn-open', { href: to, text: now.title }) : h('span', { text: now.title }));
+      stateText.textContent = now.enabled ? t('fn_on') : t('fn_off');
+      stateText.classList.toggle('is-on', now.enabled);
+      tile.classList.toggle('is-on', now.enabled);
+    };
     const sw = toggleSwitch(p, function (fresh, err) {
       if (err) { note.textContent = t('fn_failed', { m: err.message }); return; }
-      stateText.textContent = fresh.enabled ? t('fn_on') : t('fn_off');
-      stateText.classList.toggle('is-on', fresh.enabled);
-      card.classList.toggle('is-on', fresh.enabled);
-      open.hidden = !hasTab(fresh);
+      draw(fresh);
       note.textContent = fresh.enabled ? t('fn_on_note', { t: fresh.title }) : t('fn_off_note');
+      if (changed) changed(fresh);
     });
-    const open = h('a.btn.btn-small.fn-open', { href: '#/tab/' + encodeURIComponent(p.name), 'aria-label': t('fn_open_of', { t: p.title }), text: t('fn_open') });
-    open.hidden = !hasTab(p);
-    const card = h('li.fn' + (p.enabled ? '.is-on' : '') + (p.class === 'developer' ? '.fn-dev' : ''), { 'data-plugin': p.name },
-      h('div.fn-head', null,
-        h('label.fn-name', { for: sw.id, text: p.title }),
-        h('span.fn-switch', null, open, sw, stateText)),
-      h('p.fn-summary', { text: p.summary }),
-      h('p.fn-meta.small.muted', null,
-        t('fn_data_kept'), ' ',
-        t('fn_version', { v: p.version }),
-        p.settings_count ? [', ', h('a', { href: '#/settings/plugins/' + encodeURIComponent(p.name), text: t('fn_settings_count', { n: p.settings_count }) })]
-          : hasSettingsView(p) ? [', ', h('a', { href: '#/settings/plugins/' + encodeURIComponent(p.name), text: t('tab_settings') })] : null),
-      note);
-    return card;
+    draw(p);
+    V.append(tile, [
+      h('div.fn-head', null, name, h('span.fn-switch', null, sw, stateText)),
+      p.refused ? h('p.small.notice.notice-warn.fn-refused', { text: t('fn_refused', { m: p.refused }) }) : null,
+      days,
+      p.summary ? h('p.small.muted', { text: p.summary }) : null,
+      h('p.fn-meta.small.muted', null, meta), note,
+    ]);
+    return tile;
   }
 
-  function renderPlugins() {
-    const main = page(t('fn_title'), t('fn_lead'));
-    hostDown(main);
-    if (!state.plugins) return;
-    const product = state.plugins.filter(function (p) { return p.class !== 'developer' && !isConnector(p); });
+  // The link to a plugin's settings page in the words of what is there, null when it has nothing.
+  function settingsLink(p) {
+    if (!hasSettings(p)) return null;
+    return h('a', { href: pluginSettingsHref(p), text: p.settings_count ? t('fn_settings_count', { n: p.settings_count }) : t('tab_settings') });
+  }
+
+  // The plugins as tiles of `tile`, the developer ones in a block of their own; connectors live in Settings → Connectors.
+  function pluginTiles(main, tile) {
     const dev = state.plugins.filter(function (p) { return p.class === 'developer'; });
-    if (!product.length && !dev.length) { main.appendChild(h('p.empty', { text: t('fn_none') })); return; }
-    if (product.length) main.appendChild(h('ul.fns', null, product.map(pluginCard)));
+    const product = state.plugins.filter(function (p) { return p.class !== 'developer' && !isConnector(p); });
+    if (!product.length && !dev.length) main.appendChild(h('p.empty', { text: t('fn_none') }));
+    if (product.length) main.appendChild(h('ul.fns', null, product.map(tile)));
     if (dev.length) {
       const b = block(t('fn_dev_title'), '.blk-dev');
-      V.append(b, [h('p.muted', { text: t('fn_dev_lead') }), h('ul.fns.fns-dev', null, dev.map(pluginCard))]);
+      V.append(b, [h('p.small.muted', { text: t('fn_dev_lead') }), h('ul.fns', null, dev.map(tile))]);
       main.appendChild(b);
     }
+  }
+
+  // Plugins: a tile per plugin with its main number of today, the first layer of its days in the calendar's order.
+  function renderPlugins() {
+    const main = page(t('fn_title'), t('fn_lead') + ' ' + t('fn_data_kept'));
+    main.setAttribute('data-page', 'plugins');
+    hostDown(main);
+    if (!state.plugins) return;
+    const today = logicalToday();
+    const failed = h('p.notice.notice-warn');
+    failed.hidden = true;
+    main.appendChild(failed);
+    const slots = {};
+    let asked = 0;
+    const readDays = function () {
+      const n = ++asked;
+      failed.hidden = true;
+      if (!state.plugins.some(function (p) { return p.enabled && slots[p.name]; })) return;
+      api('GET', daysPath(today, today)).then(function (answer) {
+        if (n !== asked) return;
+        const merged = C.layers(answer);
+        Object.keys(slots).forEach(function (name) {
+          const refused = merged.failed.find(function (entry) { return entry.plugin === name; });
+          const row = merged.rows.find(function (r) { return r.plugin === name; });
+          V.clear(slots[name]);
+          V.append(slots[name], refused ? pluginRefusals([refused]) : row ? C.todayTile('div.fn-today', null, row, today) : null);
+        });
+      }, function (err) {
+        if (err.status === 401 || n !== asked) return;
+        failed.textContent = t('cal_failed', { m: err.message });
+        failed.hidden = false;
+      });
+    };
+    pluginTiles(main, function (p) {
+      slots[p.name] = h('div.fn-days');
+      const link = settingsLink(p);
+      return pluginTile(p, function (now) { return hasTab(now) ? C.pluginHref(now.name, '') : null; },
+        slots[p.name], [p.version ? t('fn_version', { v: p.version }) : null, link ? [' · ', link] : null],
+        function (fresh) {
+          V.clear(slots[fresh.name]);
+          readDays();
+        });
+    });
+    readDays();
   }
 
   function renderOff(p) {
@@ -1607,10 +1701,18 @@
     ]);
   }
 
-  function renderSettings() {
+  // A page of Settings: its frame with the sub-tab `current` and the search, then `lead`.
+  function settingsPage(name, current, lead) {
     const main = page(t('set_title'));
-    main.setAttribute('data-page', 'settings');
-    settingsTabs(main, 'general');
+    main.setAttribute('data-page', name);
+    settingsTabs(main, current);
+    if (lead) main.appendChild(h('p.muted.set-lead', { text: lead }));
+    return main;
+  }
+
+  function renderSettings() {
+    const main = settingsPage('settings', 'general');
+    hostDown(main);
     // This browser's preferences: the language and the calendar's week.
     const browser = block(t('set_browser'), '.blk-browser');
     const langSelect = h('select', { id: 'lang' }, I.LANGS.map(function (l) { return h('option', { value: l, text: l === 'ru' ? 'Русский' : 'English' }); }));
@@ -1629,7 +1731,6 @@
       h('p.small.muted', { text: t('set_language_note', { l: state.session ? state.session.language : '' }) })),
       h('div.field', null, h('label.field-label', { for: 'week', text: t('set_week') }), weekSelect,
         h('p.small.muted', { text: t('set_week_note') }))]);
-    main.appendChild(browser);
 
     // Time: the zone and the day's start from paseka.toml, read-only; the quiet window and the times of
     // the one evening summary and the goals' morning summary, core settings kept by the plugin host
@@ -1650,11 +1751,9 @@
       h('p.small.muted', { text: t('set_readonly') }),
       summary,
     ]);
-    main.appendChild(time);
     // How the core talks about the owner's goals (ADR-0143 section 4): its own block, not a list in Time.
     const goals = block(t('set_goals'), '.blk-goals');
     goals.appendChild(h('p.muted', { text: t('loading') }));
-    main.appendChild(goals);
     api('GET', '/api/core-settings').then(function (entries) {
       const list = Array.isArray(entries) ? entries : [];
       const byKey = {};
@@ -1671,8 +1770,6 @@
       V.clear(quiet);
       goals.lastChild.textContent = t('component_failed', { m: err.message });
     });
-    // The notice goes into the head: the blocks keep their places in the grid.
-    hostDown(main.querySelector('.page-head'));
 
     // The server: what this install really is; no plan, no price.
     const srv = s.server || {};
@@ -1685,11 +1782,10 @@
         h('dd', null, s.version || (state.session && state.session.version) || '', ' · ',
           h('a', { href: 'https://github.com/pasekahq/paseka', rel: 'noopener noreferrer', text: t('set_source') }))),
     ]);
-    main.appendChild(server);
 
     const session = block(t('set_session'), '.blk-session');
     V.append(session, [h('p.muted', { text: t('set_session_text') }), h('button.btn', { type: 'button', text: t('logout'), onclick: logout })]);
-    main.appendChild(session);
+    main.appendChild(h('div.cols', null, h('div.col', null, time, goals), h('div.col', null, browser, server, session)));
   }
 
   // ---------- Settings → General: the quiet window and the goal nudges (ADR-0143 section 4) ----------
@@ -1996,46 +2092,13 @@
 
   // ---------- Settings → plugins (ADR-0130 section 10) ----------
 
-  // One row of the plugins' list: the name, what it does, its switch and the way to its settings.
-  function pluginRow(p) {
-    const note = h('p.fn-note', { role: 'status' });
-    const stateText = h('span.fn-state' + (p.enabled ? '.is-on' : ''), { text: p.enabled ? t('fn_on') : t('fn_off') });
-    const row = h('li.prow' + (p.enabled ? '.is-on' : '') + (p.class === 'developer' ? '.fn-dev' : ''), { 'data-plugin': p.name });
-    const sw = toggleSwitch(p, function (fresh, err) {
-      if (err) { note.textContent = t('fn_failed', { m: err.message }); return; }
-      stateText.textContent = fresh.enabled ? t('fn_on') : t('fn_off');
-      stateText.classList.toggle('is-on', fresh.enabled);
-      row.classList.toggle('is-on', fresh.enabled);
-      note.textContent = fresh.enabled ? t('fn_on_note', { t: fresh.title }) : t('fn_off_note');
-    });
-    const href = '#/settings/plugins/' + encodeURIComponent(p.name);
-    V.append(row, [
-      h('span.fn-switch', null, sw, stateText),
-      h('div.prow-what', null, h('a.prow-name', { href: href, text: p.title }), h('p.small.muted.prow-summary', { text: p.summary })),
-      h('a.prow-settings.small', { href: href, text: p.settings_count ? '⚙ ' + t('fn_settings_count', { n: p.settings_count }) : hasSettingsView(p) ? '⚙ ' + t('tab_settings') : t('set_plugin_no_settings') }),
-      note,
-    ]);
-    return row;
-  }
-
   function renderSettingsPlugins() {
-    const main = page(t('set_title'));
-    main.setAttribute('data-page', 'settings-plugins');
-    settingsTabs(main, 'plugins');
+    const main = settingsPage('settings-plugins', 'plugins', t('set_plugins_lead'));
     hostDown(main);
     if (!state.plugins) return;
-    const product = state.plugins.filter(function (p) { return p.class !== 'developer' && !isConnector(p); });
-    const dev = state.plugins.filter(function (p) { return p.class === 'developer'; });
-    const b = block(null, '.blk-plugin-list');
-    b.appendChild(h('p.muted', { text: t('set_plugins_lead') }));
-    if (!product.length && !dev.length) b.appendChild(h('p.empty', { text: t('fn_none') }));
-    if (product.length) b.appendChild(h('ul.prows', null, product.map(pluginRow)));
-    main.appendChild(b);
-    if (dev.length) {
-      const d = block(t('fn_dev_title'), '.blk-dev');
-      V.append(d, [h('p.small.muted', { text: t('fn_dev_lead') }), h('ul.prows', null, dev.map(pluginRow))]);
-      main.appendChild(d);
-    }
+    pluginTiles(main, function (p) {
+      return pluginTile(p, pluginSettingsHref, null, settingsLink(p) || t('set_plugin_no_settings'));
+    });
   }
 
   // Settings → Plugins → <plugin>, or Settings → Connectors → <connector> for a plugin of class `connector`
@@ -2049,9 +2112,7 @@
       renderPluginSettings(name, settingsSection(found));
       return;
     }
-    const main = page(t('set_title'));
-    main.setAttribute('data-page', 'plugin-settings');
-    settingsTabs(main, section);
+    const main = settingsPage('plugin-settings', section);
     hostDown(main);
     if (!state.plugins) return;
     const p = plugin(name);
@@ -2268,10 +2329,8 @@
   // Settings → Connectors: every connector of the registry in the host's order. Each answer of `GET /api/connectors`
   // runs the live checks again, so "Check again" asks it once more; the page keeps no state of its own.
   function renderConnectors() {
-    const main = page(t('set_title'));
-    main.setAttribute('data-page', 'connectors');
-    settingsTabs(main, 'connectors');
-    const b = block(null, '.blk-connectors');
+    const main = settingsPage('connectors', 'connectors');
+    const b = h('section.blk-connectors');
     const status = h('p.muted.conn-status', { role: 'status' });
     const list = h('div.conn-list');
     const again = h('button.btn.btn-small.conn-again', { type: 'button', text: t('conn_check_again') });
@@ -2294,7 +2353,7 @@
       });
     };
     again.addEventListener('click', load);
-    V.append(b, [h('div.conn-bar', null, h('p.muted.conn-lead', { text: t('conn_lead') }), again), consentOutcome(routeQuery()), status, list]);
+    V.append(b, [h('div.conn-bar', null, h('p.muted.set-lead', { text: t('conn_lead') }), again), consentOutcome(routeQuery()), status, list]);
     main.appendChild(b);
     load();
   }
@@ -2505,13 +2564,11 @@
   }
 
   function renderModels() {
-    const main = page(t('mod_title'), t('mod_lead'));
-    main.setAttribute('data-page', 'models');
-    settingsTabs(main, 'models');
+    const main = settingsPage('models', 'models', t('mod_lead'));
     const models = block(t('mod_models'), '.blk-models');
     const logins = block(t('mod_logins'), '.blk-logins');
     models.appendChild(h('p.muted', { text: t('loading') }));
-    V.append(main, [models, logins]);
+    main.appendChild(h('div.cols', null, models, logins));
     api('GET', '/api/models').then(function (page_) {
       if (route()[0] !== 'settings' || route()[1] !== 'models') return;
       V.clear(models);
@@ -2561,10 +2618,8 @@
   function authorText(author) { return t('adv_by_' + author); }
 
   function renderAdvanced() {
-    const main = page(t('adv_title'));
-    main.setAttribute('data-page', 'advanced');
-    settingsTabs(main, 'secretary');
-    V.append(main, [warning(), h('p.lead', { text: t('adv_lead') })]);
+    const main = settingsPage('advanced', 'secretary');
+    V.append(main, [warning(), h('p.muted.set-lead', { text: t('adv_lead') })]);
     if (state.session && state.session.core_prompts) {
       const core = block(t('adv_core'), '.blk-core-prompts');
       const coreBox = h('div.prompts', null, h('p.muted', { text: t('loading') }));
@@ -2709,15 +2764,14 @@
       act('POST', base + '/restore', {}, 'adv_restored');
     } });
     main.setAttribute('data-page', 'core-prompt');
-    V.append(main, [
-      h('div.cp-main', null, older, off,
+    main.appendChild(h('div.cols', null,
+      h('section.blk', null, older, off,
         h('div.field', null, h('label.field-label', { for: area.id, text: t('adv_text') }), area),
         h('div.form-actions', null, save, restore),
         status),
-      h('div.cp-side', null, proposals,
+      h('div.col.cp-side', null, proposals,
         h('section.blk', null, h('h2.h2', { text: t('adv_diff') }), diffBox),
-        h('section.blk', null, h('h2.h2', { text: t('adv_history') }), history)),
-    ]);
+        h('section.blk', null, h('h2.h2', { text: t('adv_history') }), history))));
     api('GET', base).then(show, function (err) {
       if (err.status === 401) return;
       status.textContent = t('error', { m: err.message });

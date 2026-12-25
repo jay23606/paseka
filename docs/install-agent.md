@@ -230,7 +230,7 @@ the dashboard (section 4) and the keys (section 5).
 ## 4. The dashboard
 
 The dashboard ([dashboard](dashboard.md)) is the assistant's web page: its settings, the plugins'
-tabs and the board of its agents. paseka serves it only inside the server (`127.0.0.1:8760`), so
+pages and the board of its agents. paseka serves it only inside the server (`127.0.0.1:8760`), so
 give it a public HTTPS address. The person then needs nothing but their browser: they send
 `/dashboard` to the bot and tap the link it answers with.
 

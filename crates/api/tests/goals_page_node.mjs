@@ -3,7 +3,7 @@
 // usage: node goals_page_node.mjs <dir of the client's files>; exit 0 when every check holds.
 import assert from 'node:assert/strict';
 
-import { openClient } from './dom.mjs';
+import { openClient, refusal, runTests, withAttr } from './dom.mjs';
 
 const TODAY = '2030-01-15';
 const entry = function (id, text, source, link) { return Object.assign({ id, aim: 1, at: 1894000000 + id, text, source }, link ? { link } : {}); };
@@ -59,16 +59,11 @@ async function open(goals, on) {
     return (on && on(method, target, body, apply)) || apply();
   });
   client.sent = function () { return client.requests.filter(function (r) { return r[0] === 'POST'; }); };
-  client.card = function (id) { return client.main.all().find(function (e) { return e.getAttribute('data-goal') === String(id); }) || null; };
+  client.card = function (id) { return withAttr(client.main, 'data-goal', String(id))[0] || null; };
   client.group = function (key) {
     return client.main.querySelector('section.aims-' + key).querySelectorAll('li.aim').map(function (li) { return Number(li.getAttribute('data-goal')); });
   };
-  client.press = async function (id, label) {
-    const button = client.card(id).querySelectorAll('button').find(function (b) { return b.textContent === label; });
-    assert.ok(button, 'goal ' + id + ' has a button ' + label);
-    button.click();
-    await client.settle();
-  };
+  client.press = function (id, label) { return client.pressIn(client.card(id), label); };
   client.openGoal = function (id) { return client.press(id, client.card(id).querySelector('button.aim-open').textContent); };
   client.note = function (id) { return client.card(id).querySelector('p.aim-note').textContent; };
   client.submit = async function (id, fill) {
@@ -80,7 +75,6 @@ async function open(goals, on) {
   return client;
 }
 
-const refusal = function (status, code, message) { return { status, body: { refusal: { code, message } } }; };
 const columns = ['looks_done', 'owner', 'agent', 'third_party', 'none', 'closed'];
 const tests = {
   async 'each state and step owner has its group, and closed goals are read only behind the switch'() {
@@ -265,9 +259,4 @@ const tests = {
   },
 };
 
-let failed = 0;
-for (const [name, run] of Object.entries(tests)) {
-  try { await run(); } catch (e) { failed += 1; console.error(name + ': ' + e.stack); }
-}
-if (failed) process.exit(1);
-console.log('goals page: all checks hold');
+await runTests('goals page', tests);

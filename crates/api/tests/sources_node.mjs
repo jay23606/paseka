@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 
-import { Node, Element, makeDocument } from './dom.mjs';
+import { Node, Element, makeDocument, withAttr } from './dom.mjs';
 
 const ACTIVITY = { name: 'activity', version: '0.3.0', class: 'product', enabled: true, title: 'Sport and movement', summary: 'Steps, workouts and their goals.', has_program: true, tabs: ['web', 'settings'], settings_count: 0, reads: ['steps_day', 'workout'], writes: [] };
 const NOTES = { name: 'notes', version: '0.1.0', class: 'product', enabled: true, title: 'Notes', summary: 'Fictional notes.', has_program: true, tabs: ['web'], settings_count: 0, reads: [], writes: [] };
@@ -79,7 +79,6 @@ vm.createContext(sandbox);
 async function settle() { for (let i = 0; i < 20; i++) await new Promise(function (r) { setImmediate(r); }); }
 async function go(hash) { sandbox.location.hash = hash; (listeners.hashchange || []).forEach(function (fn) { fn(); }); await settle(); }
 const main = document.getElementById('main');
-function withAttr(root, k, v) { return root.all().filter(function (e) { return e.getAttribute(k) === v; }); }
 function sources() { return main.querySelector('section.blk-sources'); }
 function line() { const b = sources(); return b ? withAttr(b, 'data-connector', 'garmin')[0] || null : null; }
 

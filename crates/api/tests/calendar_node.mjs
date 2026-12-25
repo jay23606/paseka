@@ -84,7 +84,7 @@ const GOALS = [
 ];
 const HOME = { today: TODAY, waiting: [{ plugin: 'nutrition', id: 1, question: 'One piece or two?', options: ['one', 'two'] }], prompt_proposals: [],
   goals: GOALS,
-  done: [{ at_local: TODAY + ' 09:10', text: 'Reconciled the statement' }], next: [{ text: 'Book a cardiologist' }] };
+  done: [{ id: 'h_2', title: 'Reconciled the statement', kind: 'card' }], next: [{ id: 'h_3', title: 'Book a cardiologist', kind: 'series', at_local: TODAY + ' 21:10' }] };
 let home = HOME;
 // `paseka.theme` is what a browser that chose a theme of an older client still holds.
 const store = { 'paseka.lang': 'en', 'paseka.theme': 'tetrad' };
@@ -93,7 +93,7 @@ const routes = {
   'GET /api/settings': function () { return { body: { today: TODAY } }; },
   'GET /api/plugins': function () { return { body: [NUTRITION] }; },
   'GET /api/home': function () { return { body: home }; },
-  'GET /api/board': function () { return { body: { columns: [{ key: 'queued', count: 1, cards: [{ id: 'h_1', title: 'Reconcile the statement', state: 'queued' }] }], age_s: 3 } }; },
+  'GET /api/board': function () { return { body: { columns: [{ key: 'queue', count: 1, cards: [{ id: 'h_1', title: 'Reconcile the statement', state: 'queued' }] }], age_s: 3 } }; },
   'GET /api/core-settings': function () { return { body: [] }; },
   // The day summaries (ADR-0188): the 16th is written, the 15th is being written.
   'GET /api/days/2026-12-16/summary': function () {
@@ -126,8 +126,6 @@ function fetch(url, opts) {
 }
 
 const document = makeDocument();
-document.addEventListener = function () {};
-document.removeEventListener = function () {};
 const html = document.documentElement;
 html.setAttribute('lang', 'en');
 for (const [tag, id] of [['a', 'skip'], ['header', 'top'], ['nav', 'nav'], ['main', 'main'], ['footer', 'foot']]) {
@@ -320,7 +318,7 @@ function tones(row) {
   check(goals[2] === 'A cardiologist is booked' + 'Next step: Pick a clinic', 'a goal without a due day or a fact, got ' + goals[2]);
   const sub = main.querySelector('p.today-sub');
   check(sub && sub.textContent === '2 things due today or tomorrow · 1 question waits for you', 'the one-line summary counts the goals due, got ' + (sub && sub.textContent));
-  check(main.querySelector('section.blk-done') === null, 'the agents\' work is not on Today');
+  check(main.querySelector('section.bcol') === null, 'the agents\' work is not on Today');
   const nav = document.getElementById('nav');
   const labels = nav.querySelectorAll('a.tab').map(function (a) { return a.textContent; });
   check(labels.join(' ') === 'Today1 Goals Agents Plugins Settings', 'the sections, Today with its waiting count, got ' + labels.join(' '));
@@ -429,11 +427,11 @@ function tones(row) {
 {
   await go('#/agents');
   check(main.getAttribute('data-page') === 'agents', 'Agents is a page of its own');
-  check(main.querySelectorAll('section.bcol').length === 1, 'Agents draws the board');
-  const done = main.querySelector('section.blk-done');
-  check(done && done.textContent.indexOf('09:10') >= 0 && done.textContent.indexOf('Reconciled the statement') >= 0, 'Agents shows what was done today, got ' + (done && done.textContent));
-  const nextBlk = main.querySelector('section.blk-next');
-  check(nextBlk && nextBlk.textContent.indexOf('Book a cardiologist') >= 0, 'Agents shows what is next, got ' + (nextBlk && nextBlk.textContent));
+  check(main.querySelectorAll('section.bcol').length === 3, 'Agents draws the board');
+  const done = main.querySelector('section.bcol-done');
+  check(done && done.textContent.indexOf('Reconciled the statement') >= 0, 'Agents shows what was done today, got ' + (done && done.textContent));
+  const nextBlk = main.querySelector('details.agents-next');
+  check(nextBlk && nextBlk.textContent.indexOf('21:10') >= 0 && nextBlk.textContent.indexOf('Book a cardiologist') >= 0, 'Agents shows what is next, got ' + (nextBlk && nextBlk.textContent));
 }
 
 // ---------- Today without the list of questions ----------

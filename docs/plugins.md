@@ -40,8 +40,8 @@ and the other plugins run. Fixed, it comes back on or off as it was.
   at most 6 of a plugin reach it in an hour.
 - **Waiting for you.** A plugin's open questions are on Today under "Waiting for you"; the first
   answer, there or in the chat, counts.
-- **Its tab and the calendar.** A plugin may have a tab, with sub-tabs and cards, and rows in the
-  dashboard's calendar and on the Today page. The dashboard draws what the plugin computes: what
+- **Its page and the calendar.** A plugin may have a page, with sub-tabs and cards, which opens from
+  its tile on Plugins, and rows in the dashboard's calendar and on the Today page. The dashboard draws what the plugin computes: what
   is met, late or urgent is the plugin's answer.
 - **Data shared between plugins.** Steps, workouts, weigh-ins, nights and meals travel between
   plugins as data types: a connector such as Garmin writes them, and a plugin such as "Sport and
@@ -118,12 +118,12 @@ stores nothing and asks, and the question also waits under "Waiting for you". Se
 the assistant logs it once with its shop, number and lines (the photo stays in your archive; the
 same receipt twice is refused, and a purchase you already named gets the receipt attached). An
 order the assistant places for you (food, a taxi) is logged by it once delivered or over, with the
-final amount and its lines, marked "assistant's order" on the tab. Deposits you paid and debts
+final amount and its lines, marked "assistant's order" on the page. Deposits you paid and debts
 are balances ("Owed to me", "I owe"), never expenses. Every record keeps its own currency; the
 totals are in the main currency, a setting of the plugin in Settings → Plugins → "Finances" (EUR by
 default), converted at the reference rate of the record's day (the ECB's; for the dinar the
 National Bank of Serbia's, since the ECB publishes none), which the assistant fetches and stores.
-A total that lacks a rate says which amounts it left out. Its tab shows the month's expenses and
+A total that lacks a rate says which amounts it left out. Its page shows the month's expenses and
 income, the records, the expenses by category, the open deposits and debts, the expenses of each
 day over 30 days and six months by category, all in whole units with the currency. Its block in the
 evening summary is the day's expenses and open questions. Amounts never leave the install.
@@ -143,7 +143,7 @@ got yet is a question, never a kind: it is created only after your yes, in the c
 for you". An amount is never guessed, and the same kind and amount within five minutes is taken for a
 duplicate unless you say it was another set. Goals are by day or by week (Monday to Sunday); a day
 without an entry counts as 0. Kinds and goals are also edited in Settings → Plugins → "Sport and
-movement". Its tab shows one block per goal with what remains, the day's entries and the week by
+movement". Its page shows one block per goal with what remains, the day's entries and the week by
 kind; its block in the evening summary is each goal against the day. Steps and
 workouts come from any connected data connector (Garmin below) by type; the calorie balance is out
 of scope. Its rows in the calendar are "Sport / steps" (the day's steps against the steps goal,
