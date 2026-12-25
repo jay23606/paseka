@@ -242,6 +242,12 @@ fn apply_grams(
         "UPDATE meal SET revision = ?1 WHERE id = ?2",
         params![revision, meal],
     )?;
+    // The items are the same ones, so the meal's other questions still hold.
+    conn.execute(
+        "UPDATE waiting SET meal_revision = ?1
+         WHERE meal_id = ?2 AND meal_revision = ?3 AND answer IS NULL",
+        params![revision, meal, asked_revision],
+    )?;
     // The meal's fingerprint follows its new amount, as a correction's does.
     if let Some(key) = source
         .strip_prefix("catalogue:")

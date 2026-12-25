@@ -987,6 +987,33 @@ fn an_amount_not_given_opens_a_question_whose_first_answer_corrects_the_meal() {
 }
 
 #[test]
+fn both_questions_about_one_meal_apply_their_answers() {
+    let store = Store::new("sisters");
+    let logged = store.ok(
+        "nutrition_log",
+        json!({"words": "an apple and rice", "items": [
+            {"product": "apple", "unit": "piece"}, {"product": "rice"}]}),
+    );
+    let first = value(&logged, "/asked/0/id");
+    let second = value(&logged, "/asked/1/id");
+    for (id, grams) in [(first, "150 g"), (second, "100 g")] {
+        let answered = store.ok(
+            "nutrition_waiting",
+            json!({"answer": {"id": id, "text": grams}}),
+        );
+        assert_eq!(
+            value(&answered, "/answered/applied"),
+            json!(true),
+            "{grams}"
+        );
+    }
+    let day = store.ok("nutrition_day", json!({}));
+    assert_eq!(value(&day, "/meals/0/items/0/grams"), json!(150.0));
+    assert_eq!(value(&day, "/meals/0/items/1/grams"), json!(100.0));
+    assert_eq!(store.count("SELECT COUNT(*) FROM meal_revision"), 2);
+}
+
+#[test]
 fn the_owners_product_wins_over_a_built_in_one_of_the_same_name() {
     let store = Store::new("own");
     store.ok(
