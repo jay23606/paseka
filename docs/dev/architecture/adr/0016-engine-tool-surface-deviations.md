@@ -106,6 +106,10 @@ segment: at most 8 worker threads, a 420 s deadline, results in call order. Thes
 - A search stops after 32 MiB of file content or 20,000 directory entries instead of the 60 s
   timeout of the reference. The result then carries `"truncated": true` and
   `"limit_reason": "scan_limit"` where the reference sets `"search_timeout"`.
+- A line over 32 KiB is matched in pieces of that size that share 4 KiB, with a look at the
+  interrupt before each, since the time of a match grows with the line and the pattern. Anchors and
+  word boundaries hold for the whole line; a match longer than 4 KiB that crosses the end of a
+  piece can be missed.
 - Results come in the name order of a depth-first walk; ripgrep's order is that of its
   parallel traversal. `target='files'` sorts by modification time, newest first, as the
   reference does.

@@ -2671,6 +2671,68 @@ fn search_files_cuts_long_lines_to_the_content_bound() {
 }
 
 #[test]
+fn search_files_stops_inside_one_long_line_at_the_interrupt() {
+    let dir = Scratch::new();
+    let line = "the user has an account; ".repeat(2 * 1024 * 1024 / 25);
+    fs::write(dir.path("bundle.js"), line).unwrap();
+    let interrupt = Interrupt::new();
+    let remote = interrupt.clone();
+    let root = dir.0.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        remote.interrupt();
+    });
+    let out = within(Duration::from_secs(60), move || {
+        call(
+            &root,
+            &interrupt,
+            "search_files",
+            json!({"pattern": ".{0,200}user.{0,200}zzz"}),
+        )
+    });
+    let out = out.expect("the search stops at the interrupt");
+    assert!(
+        out.is_error && out.content.contains("interrupted"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn search_files_matches_a_long_line_as_a_whole() {
+    let dir = Scratch::new();
+    let line = |middle: &str| format!("{}{middle}{}", "é ".repeat(15_000), "wide ".repeat(9_000));
+    let text = [
+        line("needle"),
+        "x".repeat(70_000),
+        format!("{}tail", "y".repeat(70_000)),
+    ]
+    .join("\n");
+    fs::write(dir.path("long.txt"), text).unwrap();
+    for (pattern, lines) in [
+        ("needle", vec![1]),
+        (r"\bneedle", vec![1]),
+        ("needle.*", vec![1]),
+        // Only the ends of the line match an anchor, never those of a piece.
+        ("^x", vec![2]),
+        (r"x\b", vec![2]),
+        (r"\by", vec![3]),
+        ("y$", vec![]),
+        (r"y\b", vec![]),
+        ("tail$", vec![3]),
+        ("absent", vec![]),
+    ] {
+        let (body, _) = search(&dir.0, json!({"pattern": pattern}));
+        let found: Vec<u64> = body["matches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| m["line"].as_u64().unwrap())
+            .collect();
+        assert_eq!(found, lines, "{pattern}");
+    }
+}
+
+#[test]
 fn search_files_stops_at_the_byte_scan_limit() {
     let dir = Scratch::new();
     tree(&dir, &[("a.txt", "hit\n")]);
