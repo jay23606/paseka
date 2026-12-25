@@ -7,7 +7,8 @@
 //! stale, for [`ARCHIVE_AFTER_DAYS`] it moves into [`ARCHIVE`] with a note [`NOTE`]. Two own
 //! skills with one name or one body are joined: the one with the newer activity stays, the other
 //! moves into the archive with an `absorbed_into` note. A skill the lint finds an error in is
-//! reported and left as it is. Nothing is ever deleted: a skill only moves, and only the usage
+//! reported and left as it is. A skill whose directory holds other skills stays where it is, with
+//! a line of the report. Nothing is ever deleted: a skill only moves, and only the usage
 //! log's lines older than [`ARCHIVE_AFTER_DAYS`] are dropped. Each pass appends one metrics line
 //! of counts to [`METRICS`] in `plugins.state`. The plugin host's loop runs it once a logical day
 //! at [`NIGHT_AT`], after the night gardener ([`nightly`]); `paseka-plugins skills-curate` runs it
@@ -27,6 +28,7 @@ use super::core_skills;
 use super::host::date_of_days;
 use super::manifest::Package;
 use super::skill_lint::{self, Known, Severity};
+use super::skill_manage::skills_below;
 
 /// Days without activity after which an own skill is reported stale.
 pub const STALE_AFTER_DAYS: i64 = 30;
@@ -650,9 +652,24 @@ fn join_duplicates(
 }
 
 /// Moves `skill` into the archive as `<dir name>-<now>` (a free name with a counter when that is
-/// taken) and leaves the note there; a dry run only names the target. None when the move failed,
-/// with a line in the report's failures.
+/// taken) and leaves the note there; a dry run only names the target. None when the move failed or
+/// the directory holds other skills, which would go with it, with a line in the report's failures.
 fn archive(pass: &Pass<'_>, skill: &Skill, mut moved: Moved, report: &mut Report) -> Option<Moved> {
+    let below: Vec<String> = skills_below(&skill.dir)
+        .iter()
+        .map(|dir| {
+            let rel = dir.strip_prefix(pass.skills_dir).unwrap_or(dir);
+            rel.to_string_lossy().into_owned()
+        })
+        .collect();
+    if !below.is_empty() {
+        report.failures.push(format!(
+            "archive {}: left in place, its directory holds other skills: {}",
+            skill.rel,
+            below.join(", ")
+        ));
+        return None;
+    }
     let root = pass.skills_dir.join(ARCHIVE);
     let base = skill
         .dir
@@ -991,6 +1008,21 @@ mod tests {
             NOW - 95 * DAY,
             "the newest of use and mtime"
         );
+    }
+
+    #[test]
+    fn a_skill_that_holds_other_skills_is_reported_and_stays() {
+        let s = Scratch::new("nested");
+        s.skill("mail", "Mail steps.", 100);
+        s.skill("mail/mail-rules", "Rules steps.", 1);
+        let before = s.tree();
+        let report = s.pass(&[], false);
+        assert_eq!(report.archived, [] as [Moved; 0]);
+        assert_eq!(
+            report.failures,
+            ["archive mail: left in place, its directory holds other skills: mail/mail-rules"]
+        );
+        assert_eq!(s.tree(), before);
     }
 
     #[test]

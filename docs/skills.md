@@ -41,7 +41,8 @@ never edits a skill's text and never deletes anything.
 - **Stale.** A skill with no activity for 30 days is listed as stale in the report.
 - **Archived.** A skill with no activity for 90 days moves into `.archive/<name>-<time>/` in the
   skills directory, with a note `.curator.json` saying why, when, its last activity and where it
-  was (`from`).
+  was (`from`). A skill whose directory holds other skills stays where it is, with a `failed`
+  line in the report naming them.
 - **Duplicates.** Of two own skills with the same name, or the same text after the frontmatter,
   the one used more recently stays; the other moves into the archive with a note naming the one
   it was absorbed into.
@@ -78,7 +79,8 @@ When the plugin host runs (its MCP server `plugins` is in `engine.mcp_servers`) 
 own, rewrites or patches one, adds or removes a file under the skill's `references/`,
 `templates/`, `scripts/` or `assets/`, and deletes one. It writes only its own layer: a skill
 under `core/` or a `plugin-<name>/` directory is never written, and a new skill may not take the
-name of any existing one. A deleted skill is not removed: it moves to `.archive/<name>-<time>/`
+name of any existing one, lie inside another skill or be made of a category that holds skills. A
+skill whose directory holds other skills is not deleted before them. A deleted skill is not removed: it moves to `.archive/<name>-<time>/`
 in the skills directory, with the same `.curator.json` note the curator writes (reason
 `deleted`), so you can move it back by hand as above.
 

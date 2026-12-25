@@ -416,6 +416,12 @@ impl Skills<'_> {
         found
     }
 
+    /// The directories of the skills below `dir`, relative to the skills directory, in one line.
+    fn listed_below(&self, dir: &Path) -> Option<String> {
+        let below: Vec<String> = skills_below(dir).iter().map(|d| self.shown(d)).collect();
+        (!below.is_empty()).then(|| below.join(", "))
+    }
+
     /// The read-only layer `path` is in: the first directory under the skills directory when it
     /// is `core` or `plugin-<name>`.
     fn layer(&self, path: &Path) -> Option<String> {
@@ -509,6 +515,20 @@ impl Skills<'_> {
         );
         if let Err(error) = self.inside(&skill_dir) {
             return failure(error);
+        }
+        // A skill inside another one would be archived with it.
+        if let Some(category) = category.filter(|c| self.dir.join(c).join("SKILL.md").is_file()) {
+            return failure(format!(
+                "Category '{category}' is itself a skill, and a skill cannot hold another one; \
+                 choose another category."
+            ));
+        }
+        if let Some(below) = self.listed_below(&skill_dir) {
+            return failure(format!(
+                "Directory {} already holds other skills ({below}), and a skill cannot hold \
+                 another one; choose another name.",
+                self.shown(&skill_dir)
+            ));
         }
         let skill_md = skill_dir.join("SKILL.md");
         if let Err(e) =
@@ -764,6 +784,13 @@ impl Skills<'_> {
                      skill first, then retry the delete."
                 ));
             }
+        }
+        if let Some(below) = self.listed_below(&skill_dir) {
+            return failure(format!(
+                "Skill '{name}' was not archived: its directory {} also holds other skills \
+                 ({below}), which would go with it. Delete those first, or keep the skill.",
+                self.shown(&skill_dir)
+            ));
         }
         let archive = self.dir.join(ARCHIVE);
         let mut dest = archive.join(format!("{name}-{now}"));
@@ -1260,6 +1287,39 @@ mod tests {
             error(&s.call(&json!({"action": "delete", "name": "inner"}))),
             "Skill 'inner' not found. Use skills_list() to see available skills."
         );
+    }
+
+    #[test]
+    fn a_skill_never_holds_another_and_is_not_archived_with_one() {
+        let s = Scratch::new("nested");
+        let text = |name: &str| GOOD.replace("tidy-notes", name);
+        ok(&s.call(&json!({"action": "create", "name": "mail-rules",
+                           "content": text("mail-rules"), "category": "mail"})));
+        assert_eq!(
+            error(&s.call(&json!({"action": "create", "name": "mail", "content": text("mail")}))),
+            "Directory mail already holds other skills (mail/mail-rules), and a skill cannot \
+             hold another one; choose another name."
+        );
+        assert!(!s.0.join("mail/SKILL.md").exists());
+        create(&s);
+        assert_eq!(
+            error(&s.call(
+                &json!({"action": "create", "name": "inner", "content": text("inner"),
+                                  "category": "tidy-notes"})
+            )),
+            "Category 'tidy-notes' is itself a skill, and a skill cannot hold another one; choose \
+             another category."
+        );
+        assert!(!s.0.join("tidy-notes/inner").exists());
+        // A tree an earlier release left like this.
+        fs::write(s.0.join("mail/SKILL.md"), text("mail")).unwrap();
+        let answer = s.call(&json!({"action": "delete", "name": "mail"}));
+        assert!(error(&answer).contains("(mail/mail-rules)"), "{answer}");
+        assert!(s.0.join("mail/SKILL.md").is_file());
+        assert!(s.0.join("mail/mail-rules/SKILL.md").is_file());
+        ok(&s.call(&json!({"action": "delete", "name": "mail-rules"})));
+        ok(&s.call(&json!({"action": "delete", "name": "mail"})));
+        assert!(!s.0.join("mail").exists());
     }
 
     #[test]

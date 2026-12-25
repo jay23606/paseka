@@ -107,6 +107,9 @@ Deviations from `tools/skill_manager_tool.py`:
 - A directory named `assets`, `references`, `scripts` or `templates` is left out of the search for
   a skill only inside a skill, as the engine's index does; the reference leaves it out everywhere,
   so `create` would overwrite a skill in a category of that name.
+- `create` refuses a category that is itself a skill and a skill whose directory already holds
+  skills, and `delete` refuses a skill whose directory holds others: they would go to the archive
+  with it.
 - The not-found text names no profile, and the schema's description names no product path,
   pinning or curator command: it says that new skills go into the agent's own skills and that
   `core/` and `plugin-*/` are read-only.
@@ -155,7 +158,9 @@ model-driven consolidation stays out: it is off by default there too.
   its `SKILL.md` (the reference's `created_at` and `last_patched_at`) and the curator's first
   night. Not used for 30 days, it is reported stale; for 90 days, it moves into
   `.archive/<directory name>-<unix seconds>/` (a counter appended when taken) with a note
-  `.curator.json`: the reason `unused`, when, its last activity and where it was. The
+  `.curator.json`: the reason `unused`, when, its last activity and where it was. A skill whose
+  directory holds other skills is not moved, for this reason or as a duplicate; the report names
+  them in a `failed` line. The
   reference's states `active`, `stale` and `archived` are not stored: stale is recomputed each
   night, archived is the directory's place. There is no pin and no cron protection: the
   reference's pins live in its usage file and its cron jobs name skills; paseka has neither.
