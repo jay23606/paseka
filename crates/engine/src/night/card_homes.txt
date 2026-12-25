@@ -12,7 +12,7 @@ How to judge:
 - A trip or a visit does not end a residence: the visit is over when the residence was confirmed after it.
 - What the owner stated about themselves outweighs an older line of a chat.
 - Keep open for a real conflict: two places told for about the same time.
-- When the lines show that a fact is about a namesake, still give the state its place has among the others.
+- When the text or the lines show that a fact is about somebody else, a namesake or a person of another name than this one, it is open and "other" is the home of this person it stands beside, and the note says whose it seems to be. It never ends a home of this person, and never name it as the "other" of a fact that is over or the same.
 
 Answer with one JSON object and nothing else. Name every fact exactly once, by its id, using no other keys; "other" goes with every state but now. A note says in one line, at most 200 characters, in the language of the facts, what shows it. Never write a secret value.
 {"homes":[{"id":"h0","state":"now","note":"rents in Porto since May 2025"},{"id":"h1","state":"over","other":"h0","note":"left Riga for Porto in May 2025"},{"id":"h2","state":"same","other":"h0","note":"Porto again"}]}
