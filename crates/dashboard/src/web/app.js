@@ -2832,10 +2832,22 @@
     const history = h('div.history-box');
     const base = '/api/core-prompts/' + encodeURIComponent(id);
     const seen = { seed: '', text: '' };
-    const act = function (method, path, body, done) {
+    // `field` is the text in the field that the action replaces: a save sends it, and the factory text comes in its
+    // place. Any other edit the owner has not saved stays in the field, and the status says so when the text in force
+    // has changed under it.
+    const act = function (method, path, body, done, field) {
       status.textContent = t('loading');
-      return api(method, path, body).then(function (answer) { show(answer); status.textContent = t(done); },
-        function (err) { status.textContent = t('adv_failed', { m: err.message }); });
+      return api(method, path, body).then(function (answer) {
+        const before = seen.text;
+        const edit = area.value;
+        show(answer);
+        const kept = edit !== before && edit !== field && edit !== seen.text;
+        if (kept) {
+          area.value = edit;
+          drawDiff(diffBox, seen.seed, edit);
+        }
+        status.textContent = t(done) + (kept && seen.text !== before ? ' ' + t('adv_edit_kept') : '');
+      }, function (err) { status.textContent = t('adv_failed', { m: err.message }); });
     };
     function proposal(v) {
       const box = h('section.proposal-box', null,
@@ -2886,11 +2898,11 @@
     const off = h('p.small.muted', { text: t('adv_core_off_note'), hidden: true });
     area.addEventListener('input', function () { drawDiff(diffBox, seen.seed, area.value); });
     const save = h('button.btn.btn-primary', { type: 'button', text: t('adv_save'), onclick: function () {
-      act('PUT', base, { text: area.value }, 'adv_saved');
+      act('PUT', base, { text: area.value }, 'adv_saved', area.value);
     } });
     const restore = h('button.btn.btn-danger', { type: 'button', text: t('adv_restore'), onclick: function () {
       if (!window.confirm(t('adv_core_restore_confirm'))) return;
-      act('POST', base + '/restore', {}, 'adv_restored');
+      act('POST', base + '/restore', {}, 'adv_restored', area.value);
     } });
     main.setAttribute('data-page', 'core-prompt');
     main.appendChild(h('div.cols', null,

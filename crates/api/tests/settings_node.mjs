@@ -174,6 +174,44 @@ const tests = {
     assert.ok(signIn(), 'an ended session leads to the sign-in page');
   },
 
+  async 'a prompt: an unsaved edit outlives the answers to a proposal'() {
+    const base = '/api/core-prompts/persona';
+    const none = Object.assign({}, PROMPT.prompt, { pending: [] });
+    for (const [label, prompt, status] of [
+      ['Reject', none, 'The proposal is rejected.'],
+      ['Confirm', Object.assign({}, none, { version: 3, text: 'proposed' }),
+        'The agent\'s change is confirmed: it works in new conversations. The text in force changed; the field keeps your unsaved edit.'],
+    ]) {
+      const c = await openClient(process.argv[2], '#/settings/secretary/_core/persona', function (method, target) {
+        return { body: target === base + '/decide' ? { prompt, versions: PROMPT.versions } : structuredClone(ANSWERS[target]) };
+      });
+      const area = c.window.document.getElementById('prompt-text');
+      area.value = 'my edit';
+      area.dispatch('input');
+      await c.pressIn(c.main, label);
+      assert.equal(area.value, 'my edit', label);
+      assert.equal(c.main.querySelector('div.proposals').textContent, '', label);
+      assert.ok(c.main.querySelector('div.diff-box').textContent.includes('my edit'), label);
+      assert.equal(c.main.querySelector('p.form-status').textContent, status);
+    }
+  },
+
+  async 'a prompt: a save, the factory text and a field without an edit take the server\'s text'() {
+    const base = '/api/core-prompts/persona';
+    const saved = function (text) { return { prompt: Object.assign({}, PROMPT.prompt, { text, pending: [] }), versions: PROMPT.versions }; };
+    for (const [label, target, edit, text] of [
+      ['Save the change', base, 'mine ', 'mine'], ['Restore factory', base + '/restore', 'mine', 'seed'], ['Confirm', base + '/decide', null, 'proposed'],
+    ]) {
+      const c = await openClient(process.argv[2], '#/settings/secretary/_core/persona', function (method, path) {
+        return { body: method !== 'GET' && path === target ? saved(text) : structuredClone(ANSWERS[path]) };
+      });
+      const area = c.window.document.getElementById('prompt-text');
+      if (edit !== null) area.value = edit;
+      await c.pressIn(c.main, label);
+      assert.equal(area.value, text, label);
+    }
+  },
+
   async 'a prompt: a new text, the factory text, an earlier version and both answers to a proposal'() {
     const base = '/api/core-prompts/persona';
     assert.deepEqual(await written('#/settings/secretary/_core/persona', async function (p) {
