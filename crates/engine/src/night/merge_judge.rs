@@ -130,7 +130,7 @@ pub struct Verdict {
 
 /// What [`parse`] reads from an answer: the decided pairs and how many of the batch it left
 /// undecided.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MergeAnswer {
     /// The decided pairs, in the batch's order.
     pub verdicts: Vec<Verdict>,
