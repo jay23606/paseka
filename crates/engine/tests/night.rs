@@ -650,6 +650,7 @@ impl Rig {
             judge_backlog_first: false,
             person_min_facts: 1,
             summary_min_facts: 1,
+            assistant_entity: night::DEFAULT_ASSISTANT_ENTITY.to_owned(),
             min_matters: (0, 0),
         }
     }
@@ -2766,7 +2767,7 @@ fn a_rule_of_the_assistants_work_is_no_attribute_of_the_owner() {
     );
     let told = "says nothing of the owner as a person";
     let want = [
-        ("Assistant", c7::EntityKind::Item, None),
+        (night::DEFAULT_ASSISTANT_ENTITY, c7::EntityKind::Item, None),
         (
             "owner",
             c7::EntityKind::Person,
@@ -2909,6 +2910,92 @@ fn what_the_owner_said_years_ago_is_history_when_it_changes_and_current_when_it_
             (birthday.to_owned(), at, None)
         ]
     );
+}
+
+/// The facts the store of `rig` holds about the entity called `name`, by text.
+fn about(rig: &Rig, name: &str) -> Vec<String> {
+    let store = rusqlite::Connection::open(rig.dir.path("garden.sqlite3")).unwrap();
+    let mut st = store
+        .prepare(
+            "SELECT f.text FROM facts f JOIN entities e ON e.id = f.entity
+             WHERE e.name = ?1 AND f.superseded_at IS NULL ORDER BY f.text",
+        )
+        .unwrap();
+    st.query_map([name], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// The garden already knows another assistant by the name "Assistant". A rule of this one's work
+/// never lands there: it goes to the entity the config names, or to one of its own.
+#[test]
+fn a_rule_of_this_assistant_never_lands_on_a_stranger_called_assistant() {
+    let of_world = |entity: &str, fact: &str| {
+        let mut c = of_owner("status", fact);
+        c["about"] = "world".into();
+        c["entity"] = entity.into();
+        c["kind"] = "item".into();
+        c.as_object_mut().unwrap().remove("attribute");
+        c
+    };
+    let (project, butler) = (
+        "Assistant was a bot of 2024.",
+        "Butler runs on a small server.",
+    );
+    let (board, word) = (
+        "Coding tasks are kept on the board.",
+        "It asks one question at a time.",
+    );
+    let night = |candidates: Vec<Value>| {
+        let candidates: Vec<Value> = candidates
+            .into_iter()
+            .map(|mut c| {
+                c["message"] = 1.into();
+                c
+            })
+            .collect();
+        turn(
+            &json!({"summary": "Rules.", "candidates": candidates}).to_string(),
+            500,
+            100,
+        )
+    };
+    for named in [None, Some("butler")] {
+        let mut nights = (1u64..=2).map(|n| {
+            let text = format!("Night {n}. The assistant.");
+            entry(n, &format!("s-{n}/m-1"), "user", f64::from(ago(9)), &text)
+        });
+        let entries = fake_archive::entries("old-runtime", nights.by_ref().take(1).collect());
+        let script = vec![
+            night(vec![
+                of_world("Assistant", project),
+                of_world("Butler", butler),
+            ]),
+            night(vec![
+                of_owner("code_tasks_policy", board),
+                of_world("This assistant", word),
+            ]),
+        ];
+        let (rig, mut settings, _daemon) = real_garden_rig(script, &entries);
+        if let Some(id) = named {
+            settings.assistant_entity = id.to_owned();
+        }
+        for _ in 0..2 {
+            let (stop, ..) = rig.run(&settings, &[Stage::History], None);
+            assert_eq!(stop, Stop::Done);
+            grow(&entries, "old-runtime", nights.by_ref().collect());
+        }
+        assert_eq!(about(&rig, "Assistant"), [project], "{named:?}");
+        let own = about(&rig, night::DEFAULT_ASSISTANT_ENTITY);
+        if named.is_some() {
+            assert_eq!(about(&rig, "Butler"), [butler, board, word]);
+            assert_eq!(own, [""; 0]);
+        } else {
+            assert_eq!(about(&rig, "Butler"), [butler]);
+            assert_eq!(own, [board, word]);
+        }
+    }
 }
 
 #[test]

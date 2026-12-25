@@ -118,8 +118,17 @@ pub const CONCURRENCY: Setting = Setting {
     env: "PASEKA_NIGHT_CONCURRENCY",
 };
 
+/// The garden's entity of this install's assistant.
+pub const ASSISTANT_ENTITY: Setting = Setting {
+    key: "night.assistant_entity",
+    env: "PASEKA_NIGHT_ASSISTANT_ENTITY",
+};
+
 /// Defaults of ADR-0078.
 pub const DEFAULT_ROUTE: &str = routes::SMALL;
+/// Default [`ASSISTANT_ENTITY`]: a name of this product, which no other assistant the garden knows
+/// about has.
+pub const DEFAULT_ASSISTANT_ENTITY: &str = "Paseka assistant";
 /// USD of stages a, c, g and h without [`MAX_USD`] and without a weekly limit.
 pub const DEFAULT_MAX_USD: f64 = 1.0;
 /// Default [`WEEKLY_SHARE`].
@@ -279,6 +288,9 @@ pub struct Settings {
     pub person_min_facts: usize,
     /// Facts of a person neither the owner nor important who gets a summary.
     pub summary_min_facts: usize,
+    /// [`ASSISTANT_ENTITY`]: the id or the name of the garden's entity that takes the rules of the
+    /// assistant's own work.
+    pub assistant_entity: String,
     /// The least `matters` of a candidate stage c proposes, and of a retold one. Not
     /// keys: [`DEFAULT_MIN_MATTERS`], [`DEFAULT_MIN_MATTERS_RETOLD`].
     pub min_matters: (u8, u8),
@@ -391,6 +403,9 @@ impl Settings {
             DEFAULT_SUMMARY_MIN_FACTS,
             MAX_SUMMARY_MIN_FACTS,
         )?;
+        let assistant_entity = config
+            .text(ASSISTANT_ENTITY, env)?
+            .unwrap_or_else(|| DEFAULT_ASSISTANT_ENTITY.to_owned());
         Ok(Self {
             gateway: optional_path(config::QB_SOCKET)?,
             qbd: optional_path(config::QBD_SOCKET)?
@@ -421,6 +436,7 @@ impl Settings {
             judge_backlog_first: true,
             person_min_facts,
             summary_min_facts,
+            assistant_entity,
             min_matters: (DEFAULT_MIN_MATTERS, DEFAULT_MIN_MATTERS_RETOLD),
         })
     }

@@ -61,7 +61,8 @@ never on the owner's entity.
 A rule or an agreement of the owner on how the assistant, its tools, code work, tasks, servers \
 or other infrastructure operate (where code tasks are kept, how to deploy, how to word a \
 question) says nothing of the owner as a person: it is never written on the owner's entity and has \
-no attribute. Write it on the entity of the assistant, tool or project it governs, about world. A \
+no attribute. Write it on the entity of the tool or project it governs, or on the entity \
+\"this assistant\" when it governs the assistant itself, about world. A \
 rule of the owner's own life (no screens after ten, no sugar) stays the owner's.
 
 Give an empty candidates list for a record that holds no lasting fact (a greeting, a passing \
@@ -169,7 +170,8 @@ on that person's entity. Never write a password, token, key or card number into 
 A rule or an agreement of the owner on how the assistant, its tools, code work, tasks, servers \
 or other infrastructure operate (where code tasks are kept, how to deploy, how to word a \
 question) says nothing of the owner as a person: it is never written on the owner's entity and has \
-no attribute. Write it on the entity of the assistant, tool or project it governs, about world. A \
+no attribute. Write it on the entity of the tool or project it governs, or on the entity \
+\"this assistant\" when it governs the assistant itself, about world. A \
 rule of the owner's own life (no screens after ten, no sugar) stays the owner's.
 
 Also write summary: what the unit is about in two to four sentences, at most 600 characters, in \

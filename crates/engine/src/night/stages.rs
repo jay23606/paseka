@@ -377,9 +377,10 @@ impl Totals {
         &mut self,
         record: &SeedRecord,
         candidate: &Candidate,
+        assistant: &str,
         now: f64,
     ) -> Option<ProposeRequest> {
-        let mut request = self.screen(seed_proposal(record, candidate))?;
+        let mut request = self.screen(seed_proposal(record, candidate, assistant))?;
         let stated = request.observed_at.or(Some(record.written_at));
         self.age_owner(candidate, &mut request, stated, now);
         Some(request)
@@ -1211,7 +1212,10 @@ impl Night<'_> {
                 candidates: Some(
                     candidates
                         .iter()
-                        .filter_map(|c| self.totals.seeded(record, c, now))
+                        .filter_map(|c| {
+                            self.totals
+                                .seeded(record, c, &self.settings.assistant_entity, now)
+                        })
                         .collect(),
                 ),
             })
@@ -1861,15 +1865,22 @@ pub enum Screened {
 /// The C7 id of the owner's entity.
 const OWNER_ENTITY: &str = "owner";
 
-/// The name of the entity that takes a rule of the assistant's work the model put on the owner.
-const ASSISTANT_ENTITY: &str = "Assistant";
+/// The entity the prompts name for a rule of the assistant's own work. The garden may hold another
+/// assistant under any plain name, so this one never reaches it: [`proposal`] writes the entity of
+/// `night.assistant_entity` instead.
+const THIS_ASSISTANT: &str = "this assistant";
 
 /// The proposal of `candidate` with `source_ref` as its evidence and the model's typing; the
 /// screen of both stages: a fact about the assistant or an outsider never reaches the garden.
 /// A fact about the owner names the entity [`OWNER_ENTITY`] as a person, whatever name and kind
 /// the model gave it, but a rule of the assistant's work ([`working_rule`]) is no fact of the owner:
-/// it goes without its attribute to [`ASSISTANT_ENTITY`], where `search` finds it.
-fn proposal(candidate: &Candidate, source_ref: String) -> Result<ProposeRequest, Screened> {
+/// it goes without its attribute to the entity `assistant`, where `search` finds it, and so does
+/// what the model put on [`THIS_ASSISTANT`].
+fn proposal(
+    candidate: &Candidate,
+    source_ref: String,
+    assistant: &str,
+) -> Result<ProposeRequest, Screened> {
     let rule =
         candidate.about == About::Owner && candidate.attribute.as_deref().is_some_and(working_rule);
     let (entity, kind) = match candidate.about {
@@ -1877,8 +1888,11 @@ fn proposal(candidate: &Candidate, source_ref: String) -> Result<ProposeRequest,
         About::Outsider => return Err(Screened::Outsider),
         About::Moment => return Err(Screened::Moment),
         About::Code => return Err(Screened::Code),
-        About::Owner if rule => (ASSISTANT_ENTITY.to_owned(), EntityKind::Item),
+        About::Owner if rule => (assistant.to_owned(), EntityKind::Item),
         About::Owner => (OWNER_ENTITY.to_owned(), EntityKind::Person),
+        About::World if candidate.entity.trim().eq_ignore_ascii_case(THIS_ASSISTANT) => {
+            (assistant.to_owned(), EntityKind::Item)
+        }
         About::Person | About::World => (candidate.entity.clone(), candidate.kind),
     };
     Ok(ProposeRequest {
@@ -1903,17 +1917,19 @@ fn proposal(candidate: &Candidate, source_ref: String) -> Result<ProposeRequest,
 /// The proposal of `candidate` from seedbed record `record`: the record's evidence, source kind,
 /// observation time and privacy, the model's typing. A record from a dated section
 /// ([`extract::section_date`]) was observed on that date at the latest, and a fact the model
-/// gave no start starts on it, not on the date the file was saved.
+/// gave no start starts on it, not on the date the file was saved. `assistant` is the entity of
+/// [`Settings::assistant_entity`].
 ///
 /// # Errors
 /// [`Screened`] when the screen drops the candidate.
 pub fn seed_proposal(
     record: &SeedRecord,
     candidate: &Candidate,
+    assistant: &str,
 ) -> Result<ProposeRequest, Screened> {
     let own = &record.candidate;
     let section = extract::section_date(&own.source_ref);
-    let mut request = proposal(candidate, own.source_ref.clone())?;
+    let mut request = proposal(candidate, own.source_ref.clone(), assistant)?;
     request.valid_from = candidate.valid_from.or(section);
     request.source_kind = own.source_kind;
     request.observed_at = match (own.observed_at, section) {
@@ -1927,7 +1943,8 @@ pub fn seed_proposal(
 /// The proposal of `candidate` from the archive item `id`, whose message was written at `at`: raw
 /// material with the item as its evidence (ADR-0055 section 6). The garden dates a proposal without
 /// times by its clock, so a fact of a message without a time counts as observed when it starts, and
-/// one without a start of its own is dropped rather than given a date no source names.
+/// one without a start of its own is dropped rather than given a date no source names. `assistant` is
+/// the entity of [`Settings::assistant_entity`].
 ///
 /// # Errors
 /// [`Screened`] when the screen drops the candidate.
@@ -1936,8 +1953,9 @@ pub fn history_proposal(
     candidate: &Candidate,
     id: &str,
     at: Option<f64>,
+    assistant: &str,
 ) -> Result<ProposeRequest, Screened> {
-    let mut request = proposal(candidate, format!("archive:{id}"))?;
+    let mut request = proposal(candidate, format!("archive:{id}"), assistant)?;
     request.source_kind = Some(SourceKind::Raw);
     let now = crate::journal::unix_now() as f64;
     let starts = request.valid_from.map(|from| from.min(now));

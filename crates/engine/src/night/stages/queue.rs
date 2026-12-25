@@ -961,8 +961,13 @@ impl Night<'_> {
                 continue;
             };
             let retold = candidate.retold || job.retelling;
-            let proposal = history_proposal(candidate, &message.id, message.at)
-                .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
+            let proposal = history_proposal(
+                candidate,
+                &message.id,
+                message.at,
+                &self.settings.assistant_entity,
+            )
+            .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
             let Some(mut request) = self.totals.screen(proposal) else {
                 continue;
             };
