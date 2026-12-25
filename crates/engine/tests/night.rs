@@ -2567,6 +2567,70 @@ fn foreign_minor_retold_and_code_facts_never_reach_the_garden() {
     }
 }
 
+/// The proposals, the totals and the prompt of a night over the file `id` of `text`, unpacked on
+/// 2026-10-20, whose model states `candidates`.
+fn night_of_a_file(
+    id: &str,
+    text: &str,
+    candidates: &[Value],
+) -> (Vec<c7::ProposeRequest>, night::Totals, String) {
+    let file = of_kind("application/x-ndjson", 1, id, None, 1_792_497_600.0, text);
+    let answer = json!({"summary": "A chat.", "candidates": candidates}).to_string();
+    let rig = Rig::new(vec![turn(&answer, 500, 80)], vec![file]);
+    let mut settings = rig.settings();
+    settings.sources = vec!["*".to_owned()];
+    let (stop, totals, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    let proposed = rig.state.lock().unwrap().proposed.clone();
+    (proposed, totals, prompts(&rig).concat())
+}
+
+/// The month file of a chat export is saved years after its messages: a fact is observed when its
+/// line was written, a state the line tells as over is history by then, and the prompt shows no
+/// other date.
+#[test]
+fn a_fact_of_a_chat_export_is_dated_by_its_line_and_never_by_the_file() {
+    let month = concat!(
+        r#"{"id":1,"d":"2023-02-11T09:30:00","from":"Ada","me":false,"t":"I moved to Town 3"}"#,
+        "\n",
+        r#"{"id":2,"d":"2023-02-12T10:00:00","from":"Ada","me":false,"t":"I lived in Town 2"}"#,
+    );
+    let mut lived = ada("Ada Example lived in Town 2.", Some(2));
+    lived["ended"] = true.into();
+    let candidates = [ada("Ada Example lives in Town 3.", Some(1)), lived];
+    let (proposed, totals, prompt) = night_of_a_file("chats/7/2023-02.jsonl", month, &candidates);
+    let line = "[1] 2023-02-11 09:30 Ada: I moved to Town 3";
+    assert!(prompt.contains(line), "{prompt}");
+    assert!(!prompt.contains("2026-10-20"), "{prompt}");
+    let (first, second) = (1_676_107_800.0, 1_676_196_000.0);
+    let dates: Vec<_> = proposed
+        .iter()
+        .map(|p| (p.observed_at, p.valid_from, p.valid_to))
+        .collect();
+    let ended = (Some(second), Some(second - 86_400.0), Some(second));
+    assert_eq!(dates, [(Some(first), None, None), ended]);
+    assert_eq!((totals.screened_undated, totals.ended), (0, 1));
+}
+
+/// A line without a time in a file whose name is no period: a fact that names its own start is
+/// observed then, any other is dropped, since the garden would date it today.
+#[test]
+fn a_fact_no_source_dates_is_dropped_and_not_given_the_date_of_the_file() {
+    let undated = r#"{"id":3,"from":"Ada","me":false,"t":"I like tea, and since 2020 cocoa"}"#;
+    let mut cocoa = ada("Ada Example likes cocoa.", Some(1));
+    cocoa["valid_from"] = "2020-01-01".into();
+    let candidates = [ada("Ada Example likes tea.", Some(1)), cocoa];
+    let (proposed, totals, _) = night_of_a_file("chats/7/result.jsonl", undated, &candidates);
+    let start = Some(1_577_836_800.0);
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0].fact, "Ada Example likes cocoa.");
+    assert_eq!(
+        (proposed[0].observed_at, proposed[0].valid_from),
+        (start, start)
+    );
+    assert_eq!(totals.screened_undated, 1);
+}
+
 /// A person gets a card in the garden at once when a fact marks them close to the owner, else
 /// only once `person_min_facts` facts about them gathered, counted again at the end of the
 /// night; until then their facts wait in the ledger, a repeat in the same words once. An old

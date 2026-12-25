@@ -234,6 +234,8 @@ last `total` line:
   whether that wait ran out and `hint_waiting` the facts still waiting then (else 0);
   `deferred` the facts left for the next night (`null` without stage d, or when the count failed
   for the reason in `deferred_error`);
+  `screened_undated` counts the facts of stage c dropped because neither they nor their message
+  have a date, `ended` those a message told as over, kept as history;
   `screened_assistant` and `screened_outsider` count the candidates dropped before the garden
   because the model classed them as about the assistant's own operation or about a person outside
   the owner's life (ADR-0078 section 3).

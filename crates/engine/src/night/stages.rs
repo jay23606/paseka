@@ -183,6 +183,10 @@ pub struct Totals {
     /// Candidates the model marked as mattering too little in a year (`matters` under the
     /// threshold, a stricter one for a retold fact), dropped before the garden.
     pub screened_minor: u64,
+    /// Candidates of stage c dropped because neither they nor their message have a date.
+    pub screened_undated: u64,
+    /// Candidates of stage c their message told as over, ended at its time.
+    pub ended: u64,
     /// Proposals marked as retold, with the agent as their source kind.
     pub retold: u64,
     /// Facts about a person without a card yet, held in the night's ledger of people instead of
@@ -338,11 +342,16 @@ impl Totals {
                 self.screened_minor += 1;
                 None
             }
+            Err(Screened::Undated) => {
+                self.screened_undated += 1;
+                None
+            }
         }
     }
 
-    /// Ages `request`, the proposal of `candidate` stated at `stated`, when it is a changing state
-    /// of the owner ([`people::age_owner`]), and counts one given an end.
+    /// Ends `request`, the proposal of `candidate` stated at `stated`, when it is told as over
+    /// ([`people::end_past`]) and ages it when it is a changing state of the owner
+    /// ([`people::age_owner`]); counts one given an end by each.
     fn age_owner(
         &mut self,
         candidate: &Candidate,
@@ -350,6 +359,7 @@ impl Totals {
         stated: Option<f64>,
         now: f64,
     ) {
+        self.ended += u64::from(candidate.ended && people::end_past(request, stated));
         self.owner_aged += u64::from(people::age_owner(candidate, request, stated, now));
     }
 
@@ -499,6 +509,8 @@ impl Totals {
         total["screened_code"] = self.screened_code.into();
         total["screened_foreign"] = self.screened_foreign.into();
         total["screened_minor"] = self.screened_minor.into();
+        total["screened_undated"] = self.screened_undated.into();
+        total["ended"] = self.ended.into();
         total["people_held"] = self.people_held.into();
         total["people_cards"] = self.people_cards.into();
         total["people_released"] = self.people_released.into();
@@ -1802,6 +1814,8 @@ pub enum Screened {
     Foreign,
     /// The fact will matter too little in a year.
     Minor,
+    /// Neither the fact nor the message that states it has a date.
+    Undated,
 }
 
 /// The C7 id of the owner's entity.
@@ -1870,11 +1884,14 @@ pub fn seed_proposal(
     Ok(request)
 }
 
-/// The proposal of `candidate` from the archive item `id` written at `at`: raw material with
-/// the item as its evidence (ADR-0055 section 6).
+/// The proposal of `candidate` from the archive item `id`, whose message was written at `at`: raw
+/// material with the item as its evidence (ADR-0055 section 6). The garden dates a proposal without
+/// times by its clock, so a fact of a message without a time counts as observed when it starts, and
+/// one without a start of its own is dropped rather than given a date no source names.
 ///
 /// # Errors
 /// [`Screened`] when the screen drops the candidate.
+#[allow(clippy::cast_precision_loss, reason = "the clock's seconds")]
 pub fn history_proposal(
     candidate: &Candidate,
     id: &str,
@@ -1882,6 +1899,8 @@ pub fn history_proposal(
 ) -> Result<ProposeRequest, Screened> {
     let mut request = proposal(candidate, format!("archive:{id}"))?;
     request.source_kind = Some(SourceKind::Raw);
-    request.observed_at = at;
+    let now = crate::journal::unix_now() as f64;
+    let starts = request.valid_from.map(|from| from.min(now));
+    request.observed_at = Some(at.or(starts).ok_or(Screened::Undated)?);
     Ok(request)
 }
