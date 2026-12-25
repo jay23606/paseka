@@ -1214,6 +1214,7 @@ window.PasekaViews = (function () {
     append: append,
     renderView: renderView,
     fold: fold,
+    safeUrl: safeUrl,
     usesDay: usesDay,
     waitingList: waitingList,
     settingsForm: settingsForm,
