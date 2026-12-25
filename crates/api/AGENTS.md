@@ -62,7 +62,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   taken from the body; the host checks values, unknown ids and changes that change nothing.
   The page Goals (`#/goals`, `renderGoals`) reads one list per live state and the closed states only behind the switch;
   after each change, accepted, refused or without an answer, it reads the goal again and shows that, never the value
-  it sent. A goal's texts go in as text, and only an `https` address is a link.
+  it sent. A goal's texts go in as text, and only an `https` address is a link. A goal that keeps ids without
+  `people_now` says that its people are not known now, never that there are none.
 - **The people** (ADR-0130 section 4): with `garden.socket` set, `src/people.rs` asks the garden's C7 `people`, `person`,
   `person_facts` and `person_important` for `GET /api/people`, `GET /api/people/<id>`, `GET /api/people/<id>/facts` and
   `POST /api/people/<id>/important`. An answer is checked against C7 and goes on whole, with only the wall times and
@@ -71,7 +72,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   The pages People (`#/people`) and a person's card (`#/people/<id>`) are `people.js`, which gets from `app.js` what the
   pages share; their behaviour is in ADR-0130 section 5. They show the mark only as the garden last said it, an
   `unconfirmed` attribute's value and `others` only in its own fold, a refusal never as an empty list or card, every
-  text as text and only an `https` source as a link.
+  text as text and only an `https` source as a link. The card with `owner` is also Me: its values by `topic`, no goals.
 - **Who an id or a name is** comes only from the garden, never from a guess here: `who::Garden` asks C7 `people_now` and
   `people_named` for a whole answer at once, all its calls within `who::WAIT`. Goals and day summaries stay whole
   without it and say so in `people_refusal`; `GET /api/people/<id>/goals` answers its refusal.

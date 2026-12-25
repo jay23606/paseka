@@ -9,7 +9,7 @@
 // board, off Today.
 // usage: node calendar_node.mjs <dir of the client's files>; exit 0 when every check holds.
 
-import { Node, Element, loadClient, makeDocument } from './dom.mjs';
+import { Node, Element, loadClient, makeDocument, texts } from './dom.mjs';
 
 const dir = process.argv[2];
 const TODAY = '2026-12-17'; // a Thursday
@@ -97,7 +97,7 @@ const routes = {
     return { body: { day: '2026-12-16', state: 'ready', summary: {
       text: 'A quiet day at home.\n\nThe bank called about the papers.',
       events: [{ time: '10:15', text: 'The bank called about the papers', source: { kind: 'chat', label: 'Telegram' } }, { text: 'Lunch logged', source: { kind: 'plugin', label: 'Nutrition' } }],
-      people: [{ name: 'Anna', note: 'from the bank' }],
+      people: [{ name: 'Anna', note: 'from the bank', entity: 'anna/b' }, { name: 'Alex', note: 'one of two' }],
       sources: ['chat', 'plugin'], generated_at: 1797379200, generated_local: '2026-12-17 03:00', model: 'qb/night' } } };
   },
   'GET /api/days/2026-12-15/summary': function () { return { body: { day: '2026-12-15', state: 'pending' } }; },
@@ -281,8 +281,10 @@ function tones(row) {
     const events = summary.querySelectorAll('li.day-event').map(function (li) { return li.textContent; });
     check(events.length === 2 && events[0].indexOf('10:15') === 0 && events[0].indexOf('chat: Telegram') > 0 && events[1].indexOf('plugin: Nutrition') > 0,
       'the events with their time and source, got ' + events.join(' | '));
-    const people = summary.querySelectorAll('li.day-person').map(function (li) { return li.textContent; });
-    check(people.length === 1 && people[0] === 'Anna — from the bank', 'the people of the day, got ' + people.join(' | '));
+    const people = summary.querySelectorAll('li.day-person');
+    check(texts(people).join(' | ') === 'Anna — from the bank | Alex — one of two', 'the people of the day, got ' + texts(people).join(' | '));
+    const links = summary.querySelectorAll('a').map(function (a) { return a.textContent + ' ' + a.getAttribute('href'); });
+    check(links.join(' | ') === 'Anna #/people/anna%2Fb', 'only a person with an id is a link, got ' + links.join(' | '));
     const at = summary.querySelector('p.day-summary-at');
     check(at && at.textContent.indexOf('qb/night') >= 0 && at.textContent.indexOf('03:00') >= 0, 'when and by which route it was written, got ' + (at && at.textContent));
   }

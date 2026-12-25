@@ -193,7 +193,9 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
 - Goals (`#/goals`, ADR-0189) shows the live goals in columns by the owner of the next step (`owner`, `agent`,
   `third_party`, none), those in `looks_done` in a group that asks to confirm, and `done` and `rejected` behind a
   switch. It asks one list per state, so closed goals never push live ones over the list's bound, and the closed
-  states only once the switch is on. A goal opens in place from `GET /api/goals/<id>`; its journal shows no times.
+  states only once the switch is on. A goal links its `people_now` to their cards and says that its people are not
+  known now when it keeps ids without `people_now`; with nobody, or never looked for, it names none. A goal opens in
+  place from `GET /api/goals/<id>`; its journal shows the `at_local` of each entry.
   After each `state` or `edit` request, whatever its outcome, the page
   reads the goal again and shows that answer; until then the goal's controls are locked. A list with `cut` says that
   older goals are not shown, and a failed read is shown as such with a retry, never as an empty list.
@@ -212,6 +214,12 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   count as unconfirmed, as for the summaries (ADR-0199 section 7): the list of current facts leaves them out with their
   number, and says that it may hold more of them when `attributes` or the `others` of such an attribute are cut.
   Every `_cut` flag is said. The page changes no fact.
+- Me is the card of the entity `owner` (`#/people/owner`), linked on top of People and opened by the owner's tile, which
+  keeps the garden's place and says that it is the owner. An `owner` card is the person's card but for two things: its
+  confirmed attributes stand under their `topic` in the order `main`, `documents`, `health`, `money`, `tastes`, `other`,
+  a topic without any left out and an unknown one under `other`; and it has no goals, which are never linked to the
+  owner. `not_found` there says that the garden has no entry of the owner.
+- A day summary's person with `entity` links to their card; one without is plain text.
 - On both, a failed read says its reason, whole or for its part alone, and offers a retry unless the refusal is
   one that stays (`not_configured`, `not_found`, `invalid`, `invalid_request`, `unknown_method`, `forbidden`).
 - A plugin's page is rendered only from its `views/web.json` spec through one renderer per C12

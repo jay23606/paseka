@@ -102,10 +102,11 @@ is the one line's "due". When the goals cannot be read, Today says so instead of
 Goals shows every live goal by whose step it is: yours, the assistant's, waiting for others, without
 a next step. Goals that look done stand above in a group of their own and ask you to confirm. In each
 group the earliest due day comes first, then the newest goal. A goal shows its gist, its next step, its
-due day, marked when it is overdue, today or tomorrow, and "created automatically, please check" for a
-draft. Press its name to open it in place: when it closes, what happened, newest first with the older
-facts behind "Show more", and its sources, a link when a source has a web address. The facts have no
-dates.
+due day, marked when it is overdue, today or tomorrow, "created automatically, please check" for a
+draft, and its people, each a link to their card; when the garden cannot be asked who they are, the goal
+says that its people are not known now. Press its name to open it in place: when it closes, what happened,
+each fact with its time, newest first with the older ones behind "Show more", and its sources, a link when
+a source has a web address.
 
 "Done" and "Not needed" close a goal, after a question unless you confirm one that looks done; the page
 cannot bring a closed goal back. An opened goal has a form for its gist, its due day and its next step
@@ -134,6 +135,11 @@ person, which lead to Goals. Below, folded and counted, are:
   under it. All of these stand only there, not among what is known now nor in the list of current facts,
   which says how many it leaves out. When the server gave only a part of the values, that list says that
   some of its facts may belong here.
+
+Your own tile stands among the others and says that it is you. It opens the same page as "Me" on top of
+People: your card, where what is known now is grouped as main, documents, health, money, tastes and other,
+a group without values left out. It has no goals, since they are all yours. When the garden has no entry
+about you, the page says so.
 
 A source is a link only when it is an `https://` address. The card changes no fact. What is missing
 (a summary, facts, goals) is said in words, and so is a list the server cut. When the garden is off or
@@ -173,7 +179,8 @@ change (ADR-0138); a proposal waits on Today with the questions, and Today says 
 be read.
 A past day's page (from the calendar) shows its summary: what happened to you that day from your
 mail, chats and the plugins' data, its events with their sources and its people, written at night
-or on the day's first opening and then kept (ADR-0188).
+or on the day's first opening and then kept (ADR-0188). A person's name, except yours, leads to their
+card when the garden knows exactly one person by it.
 
 ## Settings
 

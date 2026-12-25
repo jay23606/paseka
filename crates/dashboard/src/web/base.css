@@ -573,7 +573,7 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .aim-open[aria-expanded="true"]::after { content: '▾'; }
 .aim-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
 .aim .due { border: 1px solid var(--line-hover); white-space: normal; }
-.aim-step, .aim-note { margin-top: 4px; }
+.aim-step, .aim-people, .aim-note { margin-top: 4px; }
 .aim-step { color: var(--muted); }
 .aim-note:empty { display: none; }
 .aim-form { margin-top: 8px; }
@@ -596,6 +596,9 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .person-text { max-width: 80ch; }
 .person-list > li { padding: 8px 0; border-top: 1px solid var(--line); }
 .person-list > li:first-child { padding-top: 0; border-top: 0; }
+.person-you { color: var(--accent); }
+.person-topics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px 24px; align-items: start; }
+.person-topics .h3 { margin-top: 0; }
 .facts-next { margin-top: 6px; }
 .person-under:not(:empty) { margin: 6px 0 0 12px; }
 

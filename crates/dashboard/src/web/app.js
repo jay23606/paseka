@@ -11,8 +11,8 @@
   const h = V.h;
   const P = window.PasekaPeople({
     api: api, page: page, block: block, foldBlock: foldBlock, fillBox: fillBox, readFailed: readFailed, focusLost: focusLost,
-    unanswered: unanswered, dayText: dayText, capitalize: capitalize, tOr: tOr,
-    aimSource: aimSource, aimMarks: aimMarks, aimOrder: aimOrder, stepText: stepText, logicalToday: logicalToday,
+    unanswered: unanswered, dayText: dayText, momentText: momentText, capitalize: capitalize, tOr: tOr,
+    sourceLine: sourceLine, aimMarks: aimMarks, aimOrder: aimOrder, stepText: stepText, logicalToday: logicalToday,
     liveAims: function (base) { return readAims(LIVE_AIMS, base); },
   });
 
@@ -1000,6 +1000,9 @@
     return V.dayLabel(day, true) + (year === logicalToday().slice(0, 4) ? '' : ' ' + year);
   }
 
+  // `YYYY-MM-DD HH:MM` of the install as that day in words and its time.
+  function momentText(local) { return dayText(local.slice(0, 10)) + ', ' + V.timeOf(local); }
+
   // A goal's marks: overdue, today or tomorrow by the owner's logical day, the due day, and the draft or closed state.
   function aimMarks(goal, today) {
     const marks = [];
@@ -1019,9 +1022,20 @@
     return url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', text: url }) : h('span', { text: x.source });
   }
 
+  // The source `x` after the words `when` of its time, if any.
+  function sourceLine(when, x) { return h('p.small.muted', null, when ? when + ' · ' : null, aimSource(x)); }
+
+  // The people of a goal; none for a goal with nobody and for one whose people were never looked for. A goal that keeps
+  // ids without `people_now` was answered while the garden could not say who they are.
+  function aimPeople(goal) {
+    if (!goal.people_now) return goal.people && goal.people.length ? h('p.small.muted.aim-people', { text: t('aim_people_unread') }) : null;
+    if (!goal.people_now.length) return null;
+    return h('p.small.aim-people', null, t('nav_people') + ': ', goal.people_now.map(function (person, k) { return [k ? ', ' : null, P.personLink(person)]; }));
+  }
+
   function aimDetails(goal) {
     const entries = goal.journal.slice().reverse().map(function (e) {
-      return h('li.aim-entry', null, h('p', { text: e.text }), h('p.small.muted', null, aimSource(e)));
+      return h('li.aim-entry', null, h('p', { text: e.text }), sourceLine(e.at_local ? momentText(e.at_local) : '', e));
     });
     const sources = goal.links.map(function (x) { return h('li.small', null, aimSource(x)); });
     return h('div.aim-details', null,
@@ -1144,7 +1158,7 @@
       item.toggle.textContent = goal.gist;
       item.toggle.setAttribute('aria-expanded', item.open ? 'true' : 'false');
       V.clear(item.face);
-      V.append(item.face, [aimMarks(goal, today), goal.next_step ? h('p.small.aim-step', { text: stepText(goal.next_step) }) : null]);
+      V.append(item.face, [aimMarks(goal, today), goal.next_step ? h('p.small.aim-step', { text: stepText(goal.next_step) }) : null, aimPeople(goal)]);
       V.clear(item.more);
       if (item.unread) {
         item.more.appendChild(h('div.form-actions', null, button('retry', '', t('read_again'), function () {
@@ -1531,7 +1545,7 @@
     if (people.length) {
       out.appendChild(h('h3.h3', { text: t('day_summary_people') }));
       out.appendChild(h('ul.plain-list.day-people', null, people.map(function (p) {
-        return h('li.day-person', null, h('b', { text: p.name || '' }), p.note ? ' — ' + p.note : '');
+        return h('li.day-person', null, p.entity ? h('b', null, P.personLink(p)) : h('b', { text: p.name || '' }), p.note ? ' — ' + p.note : '');
       })));
     }
     if (summary.generated_local) {
