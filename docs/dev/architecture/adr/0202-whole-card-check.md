@@ -73,7 +73,8 @@ check that looks at the fields of a card and sees that they contradict each othe
    their other facts, until each was compared with the others; `home_checked` (schema 27) keeps which
    were, so a new or restored one brings all of them back. The stage compares them before it reads
    the card, in one call with the lines of all their sources, and every fact gets a state: it holds
-   now and agrees with the rest, another replaced it, it repeats another, or nothing tells. The first
+   now and agrees with the rest, another replaced it, it repeats another of its attribute, or nothing
+   tells. The first
    is no change, the others are `supersedes`, `duplicate` and `contradiction` by the rules of section
    3. A fact the answer leaves out, two of one attribute that are both said to hold and a circle
    are contradictions, so none stays open in silence. A place whose dispute ended within the

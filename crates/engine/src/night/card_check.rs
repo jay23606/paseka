@@ -311,6 +311,10 @@ pub fn parse_homes<'a>(answer: &str, homes: &[&'a CardFact]) -> Result<Vec<Found
     let mut told: Vec<(Home, Option<String>)> = (0..homes.len())
         .map(|at| told_of(items, at, homes.len()))
         .collect();
+    let answered: Vec<Home> = told.iter().map(|t| t.0).collect();
+    for (at, told) in told.iter_mut().enumerate() {
+        told.0 = fate(at, &answered, homes);
+    }
     let states: Vec<Home> = told.iter().map(|t| t.0).collect();
     // The steps from a place to the one that stands for it, none in a circle.
     let steps = |from: usize| {
@@ -378,6 +382,22 @@ pub fn parse_homes<'a>(answer: &str, homes: &[&'a CardFact]) -> Result<Vec<Found
         }
     }
     Ok(found)
+}
+
+/// The state of the place `at` by the `answered` ones of `homes`. A repeat under another attribute
+/// is no repeat, since the card shows a value for each: it shares the state of the place it repeats.
+fn fate(at: usize, answered: &[Home], homes: &[&CardFact]) -> Home {
+    let mut state = answered[at];
+    for _ in answered {
+        match state {
+            Home::Same(other) if homes[other].attribute != homes[at].attribute => {
+                state = answered[other];
+            }
+            Home::Over(other) | Home::Same(other) if other == at => break,
+            _ => return state,
+        }
+    }
+    Home::Open(None)
 }
 
 /// What the items of an answer say of the place `at` of `count`, with the note.
@@ -698,6 +718,24 @@ mod tests {
         let now = json!([{"id": "h0", "state": "now"}, {"id": "h1", "state": "now"},
             {"id": "h2", "state": "now"}]);
         assert_eq!(settled_homes(&one, &now), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_repeat_under_another_attribute_shares_the_fate_of_the_place_it_repeats() {
+        let two = ["address", "home_country"];
+        let agrees = json!([{"id": "h0", "state": "now"},
+            {"id": "h1", "state": "same", "other": "h0"}]);
+        assert_eq!(settled_homes(&two, &agrees), Vec::<String>::new());
+        let three = ["address", "home_country", "home_city"];
+        let left = json!([{"id": "h0", "state": "over", "other": "h2"},
+            {"id": "h1", "state": "same", "other": "h0"}, {"id": "h2", "state": "now"}]);
+        assert_eq!(
+            settled_homes(&three, &left),
+            ["f2 supersedes f0", "f2 supersedes f1"]
+        );
+        let circle = json!([{"id": "h0", "state": "over", "other": "h1"},
+            {"id": "h1", "state": "same", "other": "h0"}]);
+        assert_eq!(settled_homes(&two, &circle), ["f1 supersedes f0"]);
     }
 
     #[test]

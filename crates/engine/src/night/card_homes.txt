@@ -3,7 +3,7 @@ You settle where one person of a personal knowledge garden lives now. The garden
 Give every fact one state:
 - now: it tells where the person lives now, as far as is known, and agrees with every other fact in the state now. An address, its district, its city and its country are one residence and agree.
 - over: the person lived or stayed there earlier, and "other" tells of a place they lived in or moved to later. Of several later places name the one that came first after it.
-- same: it says nothing that "other" does not say: the same city told twice, a city with nothing new beside the fuller fact. "other" is the fuller or the better dated one. Two facts of one attribute that tell of one place are always this.
+- same: a fact with the same "attribute" as "other" that tells of the same place, such as one city told twice. "other" is the fuller or the better dated one. Facts of two attributes are never this: an address and its city, or a city and its country, that hold are both now.
 - open: it and "other" cannot both hold for the same time, and neither the dates nor the source lines tell which one is right.
 
 How to judge:
