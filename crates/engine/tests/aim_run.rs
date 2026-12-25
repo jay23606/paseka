@@ -261,7 +261,11 @@ impl World {
         let state = self.file();
         let kept = state["people"].as_array().unwrap();
         kept.iter()
-            .map(|goal| json!([goal["aim"], goal["names"]]))
+            .map(|goal| {
+                let names = goal["names"].as_array().unwrap().iter();
+                let names: Vec<&Value> = names.map(|person| &person["name"]).collect();
+                json!([goal["aim"], names])
+            })
             .collect()
     }
 }
@@ -1629,8 +1633,17 @@ fn person(entity: &str) -> Value {
            "person": {"entity": entity, "name": "A synthetic name", "owner": false}})
 }
 
-/// The model's step answering `goals` as the people of each goal.
+/// The model's step answering `goals` as the people of each goal; a name given as a string is
+/// both its base form and its words.
 fn people_step(goals: &Value) -> Answer {
+    let mut goals = goals.clone();
+    for goal in goals.as_array_mut().unwrap() {
+        for person in goal["people"].as_array_mut().into_iter().flatten() {
+            if person.is_string() {
+                *person = json!({"name": person, "words": person});
+            }
+        }
+    }
     text_step(&json!({"goals": goals}).to_string())
 }
 
@@ -1771,6 +1784,78 @@ fn the_model_reads_goals_as_data_and_only_names_of_their_own_text_make_links() {
         retried.contains("goals holds {\"goal\", \"people\"} for each goal given"),
         "{retried}"
     );
+}
+
+#[test]
+fn a_name_links_by_a_base_form_that_fits_its_words_in_the_goals_text() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/aim-people/names.json");
+    let cases: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    for case in cases.as_array().unwrap() {
+        let mut world = World::new(false);
+        let garden = Garden::of(&mut world, &[]);
+        for (name, entity) in case["garden"].as_object().unwrap() {
+            let ambiguous = json!({"status": "ambiguous"});
+            garden.learn(name, &entity.as_str().map_or(ambiguous, person));
+        }
+        let gist = case["gist"].as_str().unwrap();
+        world.goals.lock().unwrap().push(goal(1, gist, "open", &[]));
+        let named = json!([{"goal": 1, "people": case["people"]}]);
+        let model = FakeGateway::start(vec![people_step(&named)]);
+
+        let outcome = world.run(&model);
+
+        assert_eq!((outcome.failed, outcome.people.stopped), (None, None));
+        assert_eq!(world.people(1), case["links"], "{}", case["case"]);
+        assert_eq!(world.waiting(), [] as [Value; 0], "{}", case["case"]);
+    }
+}
+
+#[test]
+fn names_past_seven_days_are_forgotten_also_when_the_pass_stops_early() {
+    let scratch = Scratch::new();
+    for garden in [None, Some(scratch.path("absent.sock"))] {
+        let mut world = World::new(false);
+        world.settings.garden = garden;
+        let kept = |aim: i64, ago: f64| {
+            json!({"aim": aim, "names": [{"name": "Gleb", "words": "Gleb"}],
+                   "since": now() - ago, "people": []})
+        };
+        let people = [kept(1, aim_people::WAIT + 1.0), kept(2, DAY)];
+        world.keep(&json!({"version": 1, "series": null, "stopped": 0, "people": people}));
+
+        let outcome = world.run(&FakeGateway::start(vec![]));
+
+        assert!(outcome.people.stopped.is_some());
+        assert_eq!(outcome.people.waiting, 1);
+        assert_eq!(world.waiting(), [json!([2, ["Gleb"]])]);
+    }
+}
+
+#[test]
+fn a_series_registered_while_names_are_asked_is_kept_with_the_names() {
+    let mut world = World::new(false);
+    let (cli, _) = scripted_hive(&world.scratch);
+    let dir = world.scratch.0.clone();
+    let garden = FakeGateway::start(vec![]);
+    garden.respond(
+        NAMED,
+        Box::new(move |request: &Request| {
+            let script = dir.join("paseka-aims");
+            aim_run::register(&cli, &dir, &script, aim_run::DEFAULT_CRON).unwrap();
+            named_answer(request, &[])
+        }),
+    );
+    world.settings.garden = Some(garden.socket().to_owned());
+    let gist = "Gleb returns the drill";
+    world.goals.lock().unwrap().push(goal(1, gist, "open", &[]));
+    let named = json!([{"goal": 1, "people": ["Gleb"]}]);
+
+    let outcome = world.run(&FakeGateway::start(vec![people_step(&named)]));
+
+    assert_eq!((outcome.failed, outcome.people.stopped), (None, None));
+    assert_eq!(world.file()["series"], "card-1");
+    assert_eq!(world.file()["cron"], aim_run::DEFAULT_CRON);
+    assert_eq!(world.waiting(), [json!([1, ["Gleb"]])]);
 }
 
 #[test]

@@ -213,17 +213,17 @@ second place goals are written.
   program does (`--config`, else `PASEKA_CONFIG`, else the default path): `engine.journal`,
   `memory.socket`, `plugins.socket`, `qb.socket`, `garden.socket` (optional, for the goals'
   people), `engine.owner_session`, `engine.language`, `night.route` (default `small`) and
-  `connectors.enabled`, `connectors.log` and `connectors.state`. It prints its outcome in one line, on stdout when it ended and on stderr with
-  exit status 1 when it failed.
+  `connectors.enabled`, `connectors.log` and `connectors.state`. It prints its outcome in one line,
+  on stdout when it ended and on stderr with exit status 1 when it failed.
 - The Hive series: the owner runs `paseka-aims register [--cron EXPR]` once the hive is set up. It
   calls the hive's CLI (`hive_mcp.hive_command`, with `HIVE_CONFIG` set to `hive_mcp.hive_config`)
-  `create --kind=series_run --cron=EXPR --script=<this binary> --script-timeout=900
+  `create --kind=series_run --cron=EXPR --script=<this binary> --script-timeout=1800
   --deliver=local --created-by=paseka-aims --source=paseka:aims --idem=paseka-aims:run:<n> --json`
   and keeps the card's id; run again, it answers the kept id and makes no second series. `<n>` is
   the count of series `unregister` stopped, kept in `aims_run.json`, so the key has no time in it
   and a `create` repeated after a lost card id gets the same card from the hive. Each call of the
   hive's CLI is killed after 60 s, and of its stdout and its stderr the first 64 KiB are read. The
-  default schedule is `0 7 * * *`, daily at 07:00 in the hive's `owner_tz`. The hive starts the
+  default schedule is `*/10 * * * *`, every ten minutes. The hive starts the
   script with no argument, which is one run, in the dispatcher's environment. `paseka-aims
   unregister` stops the series (`stop <card> --by=paseka-aims`; a card the hive does not know
   counts as stopped), forgets it and counts it. No install step registers it.
@@ -322,28 +322,41 @@ second place goals are written.
   - The request goes to `night.route` with no tools and the run's one retry. The user message holds
     of each goal its id, gist, closing condition, next step's text and the texts of its newest 5
     journal entries, one JSON line a goal with every `<` escaped, in a block marked as data;
-    no source, item or entity id is in it. The answer is `{"goals": [{"goal":
-    the id, "people": [names]}]}`, at most 20 names a goal, each as the goal's own text has it.
-  - A goal not asked about is ignored, and so is a name whose words (runs of letters and digits,
-    lower case) do not stand in a row in one of the texts shown of that goal. A goal without an
-    entry in shape, because its entry or the whole answer is out of shape or cut by `max_tokens`,
-    is asked about once more, alone; without one then too it is about nobody.
-  - The garden's C7 `people_named` says who the names are, 50 a call, each call within 5 s. The
-    goal's people are the entities of the names it answers `known`, each once, without the owner's
-    own; `ambiguous` and `unknown` give no link. `aim_people` writes the set, empty for nobody,
-    and that records the goal as looked at.
+    no source, item or entity id is in it. The answer is `{"goals": [{"goal": the id, "people":
+    [{"name", "words"}]}]}`, at most 20 people a goal: `words` is the name as the goal's own text
+    has it, `name` the same name in its base form, as one would address a card to that person.
+  - A person is kept only when `words` (runs of letters and digits, lower case) stand in a row, as
+    whole words, in one of the texts shown of that goal, and `name` can be their base form: each
+    word of `name` fits another word of `words`. Two words fit when they begin alike but for at most
+    the last two letters of the name's word, the rest of the text's word is at most two letters
+    longer than the rest of the name's, and they share at least half of the name's word or, of a
+    three-letter name that shares only its first letter, the last letter too (a short name whose
+    stem loses its vowel). U+0451 counts as U+0435. So a patronymic, an added surname, a name that
+    begins otherwise or a stem that changes earlier gives no link. The rule tells what cannot be a
+    form: two names alike but for their endings pass it.
+  - A goal not asked about is ignored. A goal without an entry in shape, because its entry or the
+    whole answer is out of shape or cut by `max_tokens`, is asked about once more, alone; without
+    one then too it is about nobody.
+  - The garden's C7 `people_named` says who they are, 50 names a call, each call within 5 s. It is
+    asked for `name` and `words` at once: the one it knows gives the person when the other is
+    `unknown` or the same person. `ambiguous` for either gives no link, and so do two different
+    people and `unknown` for both. The goal's people are these entities, each once, without the
+    owner's own. `aim_people` writes the set, empty for nobody, and that records the goal as looked
+    at.
   - The garden is asked before the first model request of the pass, for the names kept from
     earlier runs or a blank name. Without `garden.socket`, or when a call is refused or not
     answered, the pass ends there: no goal of that call is recorded as looked at, and the names the
     model already gave are kept.
-  - `aims_run.json` keeps as `people` each goal a later run still settles: `aim`, the `names` to
-    ask, `since`, when the model gave them, and `people`, the ids written, null before the first
-    write. Every run but a waiting one asks the garden these names again without the model and
-    writes the set with the ids it learned: a name still `unknown`, since the garden learns people
-    at night, and the names of a goal whose write the host refused or the garden did not answer
-    for. A goal leaves the list once it has no name left to ask, and after seven days
-    (`aim_people::WAIT`) whatever is left; one never recorded as looked at then goes to the model
-    again.
+  - `aims_run.json` keeps as `people` each goal a later run still settles: `aim`, the `names` to ask
+    (each with its `words`), `since`, when the model gave them, and `people`, the ids written, null
+    before the first write. Every run but a waiting one asks the garden these names again without
+    the model and writes the set with the ids it learned: a name `unknown` in both forms, since the
+    garden learns people at night, and the names of a goal whose write the host refused or the
+    garden did not answer for. A goal leaves the list once it has no name left to ask, and after
+    seven days (`aim_people::WAIT`) whatever is left, also in a pass that stops early or has no
+    garden; one never recorded as looked at then goes to the model again. The pass reads the file
+    again right before each write and changes only `people`, so a series registered or stopped
+    meanwhile stays.
   - A later change of a goal's text does not look for its people again.
 - The outcome is kept in `aims_run.json` in the directory of `engine.journal`, replaced whole,
   beside the series' card id: the start time, `ok` or `failed` with the reason, the entries the

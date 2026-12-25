@@ -172,8 +172,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - The goals' run (`src/aim_run.rs`, `src/aim_sources.rs`, `src/aim_explore.rs`,
   `src/aim_people.rs`, the binary `src/bin/paseka-aims.rs`, ADR-0189 sections 10 and 11 and its
   amendments of 2026-12-19, ADR-0193 section 12) is an owner-designed addition, not a port.
-  `paseka-engine` never links it, so it stays out of `serve`'s size and RSS. One run pulls the dialogue and collects every source from
-  its cursor (a source met for the first time starts at the archive's end and reads no history),
+  `paseka-engine` never links it, so it stays out of `serve`'s size and RSS. One run pulls the
+  dialogue and collects every source from its cursor (a source met for the first time starts at
+  the archive's end and reads no history),
   waits while the conversation is active unless the hour since the last reading run is up or the
   last run ended `partial`, cleans the goals' journals, proposes the recipes of at most 3 explored
   custom connectors (one request each with no tools, the listing as data, the proposal checked
@@ -184,9 +185,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   batch, until it has read everything (`ok`) or meets `night.aims_max_calls`,
   `night.aims_max_usd` or its time (`partial`). Last, within what those limits leave, it looks for
   the people of the goals never looked at (`aim_people::pass`): the model gets only those goals'
-  own texts and newest journal entries as data and names people, a name counts only when that
-  goal's text has it, the garden's `people_named` says who it is, and only `known` people but the
-  owner become ids through `aim_people`. Names the garden does not know wait in `aims_run.json` for
+  own texts and newest journal entries as data and gives each person's name in its base form with
+  the words of the text it stands for; a name counts only when that goal's text has the words and
+  `Named::fits` admits it as their base form. The garden's `people_named` is asked for both, and
+  only a `known` person who is not the owner and whom neither form puts in doubt becomes an id
+  through `aim_people`. Names the garden does not know wait in `aims_run.json` for
   `aim_people::WAIT` and cost no second model request; a failure of the pass is a line of the
   outcome and never fails the run, and no outcome holds a name. A later change of a goal's text
   does not look for its people again. `register` and `unregister` make and stop its Hive series

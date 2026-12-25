@@ -1786,7 +1786,7 @@ pub(crate) struct State {
     cron: Option<String>,
     /// The start of the last run that had new items to read, Unix seconds.
     asked_at: Option<f64>,
-    /// The goals whose people a later run still settles.
+    /// The goals whose people a later run still settles, written by [`State::keep`].
     pub(crate) people: Vec<Kept>,
 }
 
@@ -1830,8 +1830,16 @@ impl State {
         })
     }
 
+    /// Replaces the kept goals in `FILE` of `dir` by `people` and leaves the rest as the file has
+    /// it now, since `register` and `unregister` may write it while a run goes on.
+    pub(crate) fn keep(dir: &Path, people: &[Kept]) -> Result<(), String> {
+        let mut state = Self::load(dir)?;
+        state.people = people.to_vec();
+        state.store(dir)
+    }
+
     /// Writes the state into `FILE` of `dir`, whole.
-    pub(crate) fn store(&self, dir: &Path) -> Result<(), String> {
+    fn store(&self, dir: &Path) -> Result<(), String> {
         let people: Vec<Value> = self.people.iter().map(Kept::value).collect();
         let state = json!({"version": VERSION, "series": self.series, "stopped": self.stopped,
                            "last": self.last, "cron": self.cron, "asked_at": self.asked_at,
