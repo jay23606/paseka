@@ -11,7 +11,7 @@ use rusqlite::{Params, params};
 use crate::api::{ApiError, as_f64, json_len, wire_fact};
 use crate::dated::clip;
 use crate::edge::{digest_item, source_rank, stated_at};
-use crate::judge;
+use crate::judge::OpenConflicts;
 use crate::model::{Entity, EntityId, Fact, FactId, SourceKind, UnixTime};
 use crate::people::{ENVELOPE, MAX_BARE_BYTES, MAX_PAGE_BYTES, is_important};
 use crate::sort;
@@ -159,7 +159,11 @@ pub(crate) fn aliases(
 }
 
 /// `fact` as the answers carry it, its texts cut when it takes more than [`MAX_PART_BYTES`].
-pub(crate) fn wired(store: &Store, fact: Fact, conflicts: bool) -> Result<c7::Fact, ApiError> {
+pub(crate) fn wired(
+    store: &Store,
+    fact: Fact,
+    conflicts: &OpenConflicts,
+) -> Result<c7::Fact, ApiError> {
     let mut out = wire_fact(store, fact, 0.0, conflicts)?;
     if json_len(serde_json::to_vec(&out))? > MAX_PART_BYTES {
         out.fact = clip(&out.fact);
@@ -222,12 +226,12 @@ pub(crate) fn card(
         }
     }
     room += share;
-    let conflicts = judge::any_open_conflict(store)?;
+    let conflicts = OpenConflicts::read(store)?;
     for (attribute, places) in attributes(store, &card.entity, now)? {
         if card.owner && working_rule(&attribute) {
             continue;
         }
-        let Some(item) = value(store, attribute, places, conflicts, now)? else {
+        let Some(item) = value(store, attribute, places, &conflicts, now)? else {
             continue;
         };
         if takes(&mut room, serde_json::to_vec(&item))? {
@@ -317,7 +321,7 @@ fn value(
     store: &Store,
     attribute: String,
     places: Vec<Place>,
-    conflicts: bool,
+    conflicts: &OpenConflicts,
     now: UnixTime,
 ) -> Result<Option<c7::PersonAttribute>, ApiError> {
     let unconfirmed = unconfirmed(&attribute, &places, now);
@@ -364,11 +368,11 @@ pub(crate) fn facts(
          ORDER BY {order} LIMIT ?4 OFFSET ?5"
     );
     let hidden = hidden(store, &id.0)?;
-    let conflicts = judge::any_open_conflict(store)?;
+    let conflicts = OpenConflicts::read(store)?;
     let mut facts = Vec::new();
     let mut room = MAX_PAGE_BYTES - ENVELOPE;
     for id in ids(store, &sql, params![now, id.0, hidden, limit, offset])? {
-        let fact = wired(store, found(store, &id)?, conflicts)?;
+        let fact = wired(store, found(store, &id)?, &conflicts)?;
         if !takes(&mut room, serde_json::to_vec(&fact))? {
             break;
         }

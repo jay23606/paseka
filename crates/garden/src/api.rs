@@ -28,7 +28,7 @@ use crate::decisions::OWNER;
 use crate::edge::{Edge, EdgeConfig, EdgeError, proof_count, seed_ref, wire_kind};
 use crate::embed::Embedder;
 use crate::embed::supervisor::Supervisor;
-use crate::judge::{self, Refused};
+use crate::judge::{self, OpenConflicts, Refused};
 use crate::merge::{self, CandidateOptions, Signal};
 use crate::miss::{self, ProducerKey, Queued};
 use crate::model::{EntityId, Fact, FactId, Sensitivity, SourceKind, UnixTime, Viewer};
@@ -658,7 +658,7 @@ impl<R: Retriever> Garden<R> {
         let found = self.hits(&req.q, &p)?;
         let mut facts = Vec::with_capacity(found.hits.len());
         let store = self.conn.read();
-        let conflicts = judge::any_open_conflict(store)?;
+        let conflicts = OpenConflicts::read(store)?;
         for (hit, score) in found.hits {
             let fact = match hit {
                 Hit::Fact(fact) => fact,
@@ -668,7 +668,7 @@ impl<R: Retriever> Garden<R> {
                     continue;
                 }
             };
-            facts.push(wire_fact(store, fact, score, conflicts)?);
+            facts.push(wire_fact(store, fact, score, &conflicts)?);
         }
         let miss = if facts.is_empty() && req.no_miss != Some(true) && !is_trivial_prompt(&req.q) {
             Some(miss::queue(
@@ -1082,7 +1082,7 @@ impl<R: Retriever> Garden<R> {
             .after
             .map_or(0, |a| i64::try_from(a).unwrap_or(i64::MAX));
         let mut items = Vec::new();
-        let conflicts = judge::any_open_conflict(&store)?;
+        let conflicts = OpenConflicts::read(&store)?;
         for w in judge::waiting(&store, after, limit)? {
             // A dense hint carries its cosine to the new fact, so the night may ask its judge
             // about the close ones only (ADR-0186 section 8); a lexical one stays 0.
@@ -1100,14 +1100,14 @@ impl<R: Retriever> Garden<R> {
                             .map_or(0.0, |v| crate::embed::dot(own, &v)),
                         _ => 0.0,
                     };
-                    wire_fact(&store, h, cosine, conflicts)
+                    wire_fact(&store, h, cosine, &conflicts)
                 })
                 .collect::<Result<Vec<_>, ApiError>>()?;
             items.push(c7::ReconcileItem {
                 seq: w.seq.unsigned_abs(),
                 entity: w.entity.id.0,
                 entity_name: w.entity.name,
-                fact: wire_fact(&store, w.fact, 0.0, conflicts)?,
+                fact: wire_fact(&store, w.fact, 0.0, &conflicts)?,
                 hints,
                 basis: match w.basis {
                     search::Basis::Dense => c7::HintBasis::Dense,
@@ -1220,7 +1220,7 @@ impl<R: Retriever> Garden<R> {
         opts.model = self.retriever.hint_basis().1;
         let store = self.conn.read();
         opts.exclude = store.judged_pairs()?;
-        let conflicts = judge::any_open_conflict(store)?;
+        let conflicts = OpenConflicts::read(store)?;
         let mut entities = HashMap::new();
         let mut page = c7::MergeTakeResponse { items: Vec::new() };
         let mut bytes = json_len(serde_json::to_vec(&page))?;
@@ -1230,8 +1230,8 @@ impl<R: Retriever> Garden<R> {
                 _ => None,
             });
             let mut item = c7::MergeItem {
-                a: self.cached_side(&mut entities, &c.a, now, conflicts)?,
-                b: self.cached_side(&mut entities, &c.b, now, conflicts)?,
+                a: self.cached_side(&mut entities, &c.a, now, &conflicts)?,
+                b: self.cached_side(&mut entities, &c.b, now, &conflicts)?,
                 kind: wire_kind(c.kind),
                 signals: c.signals.iter().map(|s| wire_signal(*s)).collect(),
                 cosine,
@@ -1808,7 +1808,7 @@ impl<R: Retriever> Garden<R> {
         sides: &mut HashMap<EntityId, c7::MergeSide>,
         id: &EntityId,
         now: UnixTime,
-        conflicts: bool,
+        conflicts: &OpenConflicts,
     ) -> Result<c7::MergeSide, ApiError> {
         Ok(match sides.entry(id.clone()) {
             Entry::Occupied(found) => found.get().clone(),
@@ -1821,7 +1821,7 @@ impl<R: Retriever> Garden<R> {
         &self,
         id: &EntityId,
         now: UnixTime,
-        conflicts: bool,
+        conflicts: &OpenConflicts,
     ) -> Result<c7::MergeSide, ApiError> {
         let store = self.conn.read();
         let entity = store
@@ -1945,8 +1945,8 @@ fn fit(item: &mut c7::MergeItem, max: usize) -> Result<Option<usize>, ApiError> 
 
 /// A garden fact as C7 answers it with the score `relevance`: its stored quote, proof count, pin,
 /// `recheck_before_acting`, and `disputed` with `conflicts_with` and `conflict_note` while it is
-/// in an open contradiction the night's judge recorded (ADR-0096 section 4), looked up only when
-/// `conflicts` says the garden holds any ([`judge::any_open_conflict`]).
+/// in an open contradiction the night's judge recorded (ADR-0096 section 4), which `conflicts`
+/// holds, read once per request.
 ///
 /// # Errors
 ///
@@ -1955,16 +1955,12 @@ pub(crate) fn wire_fact(
     store: &Store,
     fact: Fact,
     relevance: f32,
-    conflicts: bool,
+    conflicts: &OpenConflicts,
 ) -> Result<c7::Fact, ApiError> {
     let entity = store.entity(&fact.entity)?;
     let proofs = proof_count(store, &fact.id)?;
     let pinned = store.pinned_at(&fact.id)?.map(|_| true);
-    let conflict = if conflicts {
-        judge::open_conflict(store, &fact.id)?
-    } else {
-        None
-    };
+    let conflict = conflicts.of(&fact.id);
     let ttl = store.ttl_table();
     Ok(c7::Fact {
         recheck_before_acting: ttl.rule(fact.ttl).recheck_before_acting.then_some(true),
@@ -1984,9 +1980,9 @@ pub(crate) fn wire_fact(
         proof_count: Some(proofs),
         unprocessed: None,
         passage: None,
-        disputed: conflict.as_ref().map(|_| true),
-        conflicts_with: conflict.as_ref().map(|c| c.other.0.clone()),
-        conflict_note: conflict.and_then(|c| c.note),
+        disputed: conflict.map(|_| true),
+        conflicts_with: conflict.map(|c| c.other.0.clone()),
+        conflict_note: conflict.and_then(|c| c.note.clone()),
     })
 }
 

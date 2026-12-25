@@ -405,7 +405,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   time), the fact a `reconcile_judged` row, and it leaves the queue; a fact judged before
   answers its stored outcomes. Nothing is pushed: no C1 event, no message. `search` marks a
   fact in an open judged contradiction `disputed` with `conflicts_with` and `conflict_note`
-  (`judge::open_conflict`). `reconcile_review` only reads; `reconcile_undo` reverses one change
+  (`judge::OpenConflicts`, read once per request, never per fact). `reconcile_review` only reads; `reconcile_undo` reverses one change
   in one unit of work (`Store::restore` writes the retracted fact back as a new current copy, on
   the entity its entity was merged into since, if any;
   a merge's proof row becomes `undone`; a supersede's kept slices are closed; a contradiction's

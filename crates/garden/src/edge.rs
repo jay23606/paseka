@@ -27,7 +27,8 @@ use crate::wire::c7;
 pub(crate) const MIN_FUZZY_CHARS: usize = 5;
 
 /// [`proof_count`] of the fact `?1`, transitively over merges: a merge's copy is the only
-/// version that replaces one on another entity.
+/// version that replaces one on another entity. The index is named because SQLite prefers the one
+/// on `status` and then reads every duplicate of the garden for each fact.
 const PROOFS: &str = "
 WITH RECURSIVE lineage(id, entity) AS (
     SELECT id, entity FROM facts WHERE id = ?1
@@ -35,7 +36,7 @@ WITH RECURSIVE lineage(id, entity) AS (
     SELECT f.id, f.entity FROM lineage l
     JOIN facts f ON f.superseded_by = l.id AND f.entity <> l.entity
 )
-SELECT 1 + count(*) FROM edge_proposal
+SELECT 1 + count(*) FROM edge_proposal INDEXED BY edge_proposal_duplicates
 WHERE status = 'duplicate' AND fact_id IN (SELECT id FROM lineage)";
 
 /// [`stated_at`] of the fact `?1`. `said` holds it and every version it carries on: the one it is
