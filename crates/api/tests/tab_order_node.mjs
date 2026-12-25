@@ -31,7 +31,7 @@ const DAY = {
   },
   meals: [],
 };
-const KEYS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'fibre_g', 'free_sugar_share', 'sat_fat_share', 'caffeine_mg'];
+const KEYS = ['energy_kcal', 'protein_g', 'fat_g', 'carbs_g', 'sat_fat_g', 'sat_fat_share', 'free_sugar_g', 'free_sugar_share', 'fibre_g', 'caffeine_mg', 'salt_g'];
 const totals = function (k) { const o = {}; KEYS.forEach(function (key, i) { o[key] = k * (i + 1); }); return o; };
 const PERIOD = { from: '2030-01-14', to: '2030-01-15', days: [{ day: '2030-01-14', totals: totals(10), states: {} }, { day: '2030-01-15', totals: totals(20), states: {} }], sums: {} };
 const MONTHS = {

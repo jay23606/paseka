@@ -38,10 +38,11 @@ program speaks. This record fixes the crate and the choices ADR-0126 leaves to i
    refused (the owner, 2026-12-01: there are no missing values, a value not given is the agent's
    best guess marked an estimate), and its numbers count as known only unless the item or the
    value is marked an estimate. A total over no item is 0 (an empty day ate nothing) and so is a
-   share of energy of an empty day. A `null` stored before 2026-12-01 still counts: a total is
-   the sum of the known values with `complete = false` when any item's value is unknown, never a
-   zero for unknown; its state against a target is `unknown` when incomplete and under, `over`
-   when the known part is already over.
+   share of energy of an empty day. Unknown caffeine or salt, and a `null` stored before 2026-12-01,
+   still counts: a total is the sum of the known values with `complete = false` when any item's
+   value is unknown, and `null` when no item's is known, never a zero for unknown; its state
+   against a target is `unknown` when incomplete and under, `over` when the known part is already
+   over.
 5. **The day.** The host passes the day of `now`. A meal eaten at another time names `at` as
    local `HH:MM` or `YYYY-MM-DD HH:MM`; its day is the date of `at - day_start` in local time, its
    Unix time `at - utc_offset` with the offset of `now` (an `at` across a change of the offset

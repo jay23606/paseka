@@ -505,8 +505,9 @@ sources, and anything about medication.
 
 #### 11.3 Views
 
-Web tab: `stat` energy, protein, free sugar share, saturated fat share, fibre against the day's
-targets; `waiting`; `ledger` of the day; `matrix` of the week (energy, protein, fibre, caffeine);
+Web tab: `stat` energy, protein, fat, carbohydrate, saturated fat and free sugar (grams and share of
+energy), fibre, caffeine and salt against the day's targets; `waiting`; `ledger` of the day; `matrix`
+of the week (the same values);
 `series` of energy and protein over a month; `catalogue`; `settings` (targets, reminder times).
 Mini App card: energy and protein against targets, one `waiting`.
 

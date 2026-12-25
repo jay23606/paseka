@@ -1,6 +1,6 @@
 //! The day and the period against the dated targets, and the evening line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use paseka_contracts::generated::c12::EventOut;
 use rusqlite::{Connection, params};
@@ -11,7 +11,7 @@ use crate::meal::{day_totals, meal_json};
 use crate::russian;
 use crate::time;
 use crate::tools::{Ctx, Fail, invalid};
-use crate::values::{self, SEVEN, Target, Total};
+use crate::values::{self, OPTIONAL, SEVEN, Target, Total};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,8 +100,7 @@ fn targets_json(targets: &BTreeMap<&'static str, Target>) -> Value {
     Value::Object(map)
 }
 
-/// The stats of totals against `targets`: energy, protein, fat, carbs, fibre,
-/// caffeine, the shares.
+/// The stats of totals against `targets`: the nine nutrients and the two shares of energy.
 pub(crate) fn stats(
     totals: &BTreeMap<String, Total>,
     targets: &BTreeMap<&'static str, Target>,
@@ -114,14 +113,7 @@ pub(crate) fn stats(
     let get = |k: &str| totals.get(k).copied().unwrap_or(none);
     let target = |k: &str| targets.get(k).copied().unwrap_or_default();
     let mut out = Map::new();
-    for key in [
-        "energy_kcal",
-        "protein_g",
-        "fat_g",
-        "carbs_g",
-        "fibre_g",
-        "caffeine_mg",
-    ] {
+    for key in SEVEN.into_iter().chain(OPTIONAL) {
         let t = get(key);
         out.insert(
             key.to_owned(),
@@ -143,7 +135,8 @@ pub(crate) fn stats(
     Value::Object(out)
 }
 
-/// The day: its meals, totals and stats against that day's targets.
+/// The day: its meals, totals and stats against that day's targets. The stat of a total some
+/// items lack carries a note that the sum is not complete.
 pub(crate) fn day_view(conn: &Connection, ctx: &Ctx, day: &str) -> Result<Value, Fail> {
     let ids: Vec<i64> = {
         let mut stmt = conn.prepare("SELECT id FROM meal WHERE day = ?1 ORDER BY at, id")?;
@@ -160,13 +153,18 @@ pub(crate) fn day_view(conn: &Connection, ctx: &Ctx, day: &str) -> Result<Value,
         && SEVEN
             .iter()
             .all(|k| totals.get(*k).is_some_and(|t| t.complete));
+    let mut judged = stats(&totals, &targets);
+    let note = ctx.word("day.partial", "not complete: some items have no value");
+    for (key, _) in totals.iter().filter(|(_, t)| t.is_partial()) {
+        judged[key.as_str()]["note"] = json!(note);
+    }
     Ok(json!({
         "day": day,
         "meals": meals,
         "items": items,
         "totals": values::totals_json(&totals),
         "complete": complete,
-        "stats": stats(&totals, &targets),
+        "stats": judged,
         "targets": targets_json(&targets),
     }))
 }
@@ -410,31 +408,40 @@ impl Mean {
     }
 }
 
+/// The last day (as a day count) and the number of days of the period `args` ask for.
+fn span(ctx: &Ctx, args: &PeriodArgs) -> Result<(i64, i64), Fail> {
+    let asked = args.to.as_deref().unwrap_or(&ctx.day);
+    let end = time::parse_date(asked).ok_or_else(|| invalid("to must be YYYY-MM-DD"))?;
+    let count = args.days.unwrap_or(7);
+    if !(1..=92).contains(&count) {
+        return Err(invalid("days must be from 1 to 92"));
+    }
+    if !args.week {
+        return Ok((end, count));
+    }
+    // Monday of the ISO week of `to` (1970-01-01 was a Thursday), up to Sunday or today.
+    let monday = end - (end + 3).rem_euclid(7);
+    let today = time::parse_date(&ctx.day).unwrap_or(end);
+    let last = (monday + 6).min(today.max(monday));
+    Ok((last, last - monday + 1))
+}
+
 /// `nutrition_period`: the days of a period with their totals, shares and target states, and
 /// the sums and averages over the complete days. With `exclude_today` today stays out of the
 /// sums and averages (`totals_without_today` says it was in the period). Each average is judged
 /// against the mean target of its days (`averages_states`, `averages_goals`); a share's average
-/// is the share of the summed grams in the summed energy, not a mean of the percents.
+/// is the share of the summed grams in the summed energy, not a mean of the percents. A day's
+/// `partial` names the totals some of its items lack, `sums_partial` the sums that leave out a
+/// counted day for that.
 pub(crate) fn period(conn: &Connection, ctx: &Ctx, args: &PeriodArgs) -> Result<Value, Fail> {
-    let asked = args.to.clone().unwrap_or_else(|| ctx.day.clone());
-    let mut end = time::parse_date(&asked).ok_or_else(|| invalid("to must be YYYY-MM-DD"))?;
-    let mut count = args.days.unwrap_or(7);
-    if !(1..=92).contains(&count) {
-        return Err(invalid("days must be from 1 to 92"));
-    }
-    if args.week {
-        // Monday of the ISO week of `to` (1970-01-01 was a Thursday), up to Sunday or today.
-        let monday = end - (end + 3).rem_euclid(7);
-        let today = time::parse_date(&ctx.day).unwrap_or(end);
-        end = (monday + 6).min(today.max(monday));
-        count = end - monday + 1;
-    }
+    let (end, count) = span(ctx, args)?;
     let to = time::date(end);
     let mut rows = Vec::new();
     let mut means: BTreeMap<String, Mean> = BTreeMap::new();
     // The summed grams and energy of each share over the days that know both.
     let mut shares: BTreeMap<&'static str, (f64, f64, Mean)> = BTreeMap::new();
     let mut without_today = false;
+    let mut sums_partial: BTreeSet<String> = BTreeSet::new();
     for back in (0..count).rev() {
         let day = time::date(end - back);
         let (totals, items) = day_totals(conn, &day)?;
@@ -448,6 +455,9 @@ pub(crate) fn period(conn: &Connection, ctx: &Ctx, args: &PeriodArgs) -> Result<
         let mut row = Map::new();
         for (k, t) in &totals {
             row.insert(k.clone(), json!(t.value));
+            if counted && !t.complete {
+                sums_partial.insert(k.clone());
+            }
             if counted
                 && items > 0
                 && t.complete
@@ -490,6 +500,11 @@ pub(crate) fn period(conn: &Connection, ctx: &Ctx, args: &PeriodArgs) -> Result<
                 }
             }
         }
+        let partial: Vec<&String> = totals
+            .iter()
+            .filter(|(_, t)| t.is_partial())
+            .map(|(k, _)| k)
+            .collect();
         rows.push(json!({
             "day": day,
             "today": day == ctx.day,
@@ -497,6 +512,7 @@ pub(crate) fn period(conn: &Connection, ctx: &Ctx, args: &PeriodArgs) -> Result<
             "complete": complete,
             "totals": Value::Object(row),
             "states": Value::Object(states),
+            "partial": partial,
         }));
     }
     let mut out = averages_lines(&means, &shares);
@@ -513,6 +529,7 @@ pub(crate) fn period(conn: &Connection, ctx: &Ctx, args: &PeriodArgs) -> Result<
     out.insert("to".to_owned(), json!(to));
     out.insert("days".to_owned(), json!(rows));
     out.insert("sums".to_owned(), Value::Object(totals));
+    out.insert("sums_partial".to_owned(), json!(sums_partial));
     out.insert("averages_over".to_owned(), json!("complete days only"));
     out.insert("totals_without_today".to_owned(), json!(without_today));
     Ok(Value::Object(out))
