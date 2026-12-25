@@ -81,8 +81,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # Runner budget: the account runs 20 jobs at once, shared with CI, and a full run of
-      # `assurance.yml` takes up to 14 of them (see mutants-infer there), so 3 here leave CI 3.
+      # Runner budget: the organization runs 60 jobs at once, shared with CI, and a full run
+      # of `assurance.yml` takes about 49 of them (see mutants-infer there), so 3 here leave CI 8.
       max-parallel: 3
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
