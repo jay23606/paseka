@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use paseka_api::config::Settings;
 use paseka_api::host::Socket;
@@ -96,6 +97,21 @@ pub(crate) fn silent_daemon(path: &Path) {
             let mut piece = [0; 4096];
             let read = stream.read(&mut piece).unwrap();
             assert!(read > 0);
+        }
+    });
+}
+
+/// A fake daemon's socket that answers each connection a byte at a time and never ends.
+pub(crate) fn endless_daemon(path: &Path) {
+    let listener = UnixListener::bind(path).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            thread::spawn(move || {
+                while stream.write_all(b"H").is_ok() {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            });
         }
     });
 }

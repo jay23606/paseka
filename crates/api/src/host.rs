@@ -21,7 +21,7 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     /// `unknown_plugin`, `off`, `unknown_tool`, `face`, `invalid`, `not_found`, `unavailable`,
-    /// `busy`, `internal`, or the garden's own C7 code.
+    /// `busy`, `internal`, `not_configured`, or the garden's own C7 code.
     pub code: String,
     /// Its words.
     pub message: String,
@@ -39,7 +39,8 @@ impl Refusal {
     /// The HTTP status a client gets for it (ADR-0130 section 4).
     pub fn status(&self) -> u16 {
         match self.code.as_str() {
-            "unknown_plugin" | "unknown_tool" | "unknown_prompt" | "not_found" => 404,
+            "unknown_plugin" | "unknown_tool" | "unknown_prompt" | "not_found"
+            | "not_configured" => 404,
             "off" => 409,
             "face" => 403,
             "invalid" | "invalid_request" => 400,
