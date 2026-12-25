@@ -674,7 +674,7 @@ impl Skills<'_> {
         if let Some(error) = validate_content_size(&patched, label) {
             return failure(error);
         }
-        if file_path.is_none()
+        if target == skill_dir.join("SKILL.md")
             && let Some(error) = validate_frontmatter(&patched, false)
         {
             return failure(format!("Patch would break SKILL.md structure: {error}"));
@@ -713,6 +713,11 @@ impl Skills<'_> {
             Ok(target) => target,
             Err(error) => return failure(error),
         };
+        if target == skill_dir.join("SKILL.md")
+            && let Some(error) = validate_frontmatter(file_content, false)
+        {
+            return failure(error);
+        }
         let written = target
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
@@ -740,6 +745,14 @@ impl Skills<'_> {
             Ok(target) => target,
             Err(error) => return failure(error),
         };
+        if target == skill_dir.join("SKILL.md") {
+            return failure(format!(
+                "SKILL.md is the skill itself; remove_file removes only files under: {}. To \
+                 remove the whole skill, use skill_manage(action='delete', name='{name}'), which \
+                 moves it to the archive.",
+                ALLOWED_SUBDIRS.join(", ")
+            ));
+        }
         if fs::symlink_metadata(&target).is_err() {
             let available = supporting_files(&skill_dir);
             let available = if available.is_empty() {
@@ -1251,6 +1264,38 @@ mod tests {
                            "file_path": "references/api.md"})),
         );
         assert!(!s.0.join("tidy-notes/references").exists());
+    }
+
+    #[test]
+    fn skill_md_by_its_path_is_never_removed_and_keeps_its_header() {
+        let s = Scratch::new("own-path");
+        create(&s);
+        let file = s.0.join("tidy-notes/SKILL.md");
+        for path in ["SKILL.md", "tidy-notes/SKILL.md"] {
+            let removed = s.call(&json!({"action": "remove_file", "name": "tidy-notes",
+                                         "file_path": path}));
+            assert!(error(&removed).contains("action='delete'"), "{removed}");
+            let patched = s.call(&json!({"action": "patch", "name": "tidy-notes",
+                                         "file_path": path, "old_string": "description:",
+                                         "new_string": "about:"}));
+            assert!(
+                error(&patched).starts_with("Patch would break SKILL.md structure: "),
+                "{patched}"
+            );
+            let written = s.call(&json!({"action": "write_file", "name": "tidy-notes",
+                                         "file_path": path, "file_content": "no header"}));
+            assert!(
+                error(&written).starts_with("SKILL.md must start with YAML frontmatter"),
+                "{written}"
+            );
+            assert_eq!(fs::read_to_string(&file).unwrap(), GOOD);
+        }
+        let edited = GOOD.replace("Tidy the notes.", "Tidy the notes daily.");
+        ok(
+            &s.call(&json!({"action": "write_file", "name": "tidy-notes",
+                           "file_path": "SKILL.md", "file_content": edited})),
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), edited);
     }
 
     #[test]

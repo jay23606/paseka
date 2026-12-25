@@ -103,7 +103,9 @@ Deviations from `tools/skill_manager_tool.py`:
   answer carries the file's first 500 characters, as there).
 - `delete` archives instead of deleting (above); the reference deletes outside its curator.
 - `SKILL.md` and `<any>/SKILL.md` as `file_path` name the skill's own `SKILL.md`; the reference
-  joins the second form under the skill directory.
+  joins the second form under the skill directory. By that path `patch` and `write_file` check the
+  header as `edit` does, and `remove_file` refuses it and names `delete`: the reference checks
+  only a `patch` without a path and removes the file, which loses the skill for good.
 - A directory named `assets`, `references`, `scripts` or `templates` is left out of the search for
   a skill only inside a skill, as the engine's index does; the reference leaves it out everywhere,
   so `create` would overwrite a skill in a category of that name.
