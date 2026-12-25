@@ -436,6 +436,42 @@ def test_half_of_the_time_is_left_for_the_checkouts_of_the_cards_taken(world, mo
     assert {i['card'] for i in res['items']} == {'h_more0'} and res['deadline_hit']
 
 
+@pytest.mark.parametrize('cls', ['system', 'series_run'])
+def test_a_card_with_rechecks_to_come_keeps_its_workspace_until_they_are_over(world, cls):
+    w = world
+    if cls == 'system':
+        kept = w['clone']('h_recheck', finished=DAY_OLD)
+    else:
+        kept = w['card']('h_recheck', cls=cls, finished=DAY_OLD, report='RESULT: done')
+    w['conn'].execute("UPDATE cards SET recheck_every=86400, recheck_due=?, recheck_until=? WHERE id='h_recheck'",
+                      (NOON + 3600, NOON + 7200))
+    later = w['clone']('h_later', finished=DAY_OLD + 60)
+
+    res = rotate(w)
+    assert kept.exists() and not later.exists() and res['held'] == 1
+    assert json.loads(rotation.state_path(w['log']).read_text())['cards'][1] == 'h_later'  # the cursor went past it
+    assert rotate(w, now=NOON + 3600)['held'] == 1 and kept.exists()
+
+    # The last recheck never ran: nothing finishes the card again, so only the held list brings it back.
+    res = rotate(w, now=NOON + 7200)
+    assert not kept.exists() and res['held'] == 0
+    assert 'held' not in json.loads(rotation.state_path(w['log']).read_text())
+    assert not rotate(w, now=NOON + 7200)['items']
+
+
+def test_a_held_card_whose_last_recheck_finished_it_again_goes_by_its_new_finish(world):
+    w = world
+    kept = w['clone']('h_recheck')
+    w['conn'].execute("UPDATE cards SET recheck_every=60, recheck_due=?, recheck_max=1 WHERE id='h_recheck'", (NOON,))
+    assert rotate(w)['held'] == 1
+
+    w['conn'].execute("UPDATE cards SET recheck_due=NULL, recheck_attempts=1, finished_at=? WHERE id='h_recheck'", (NOON,))
+    res = rotate(w, now=NOON + 3600)
+    assert kept.exists() and res['held'] == 0
+    res = rotate(w, now=NOON + 7 * 3600)
+    assert paths(res['removed']) == {kept}
+
+
 def test_batches_are_index_ranges(world):
     conn = world['conn']
     for sql in (rotation.CARDS_SQL, rotation.SERIES_SQL):

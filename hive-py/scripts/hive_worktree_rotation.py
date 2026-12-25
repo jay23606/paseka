@@ -31,7 +31,8 @@ symlink, nothing outside it). Nothing runs inside the nightly backup window (03:
 for the first half of --max-seconds and handles their checkouts, then the series runs, until its end; the cursors
 stop before the first card it did not finish, one whose checkouts it had no time for included. A dry run (the
 default, --apply to act) moves no cursor. A card is looked at once: a checkout kept for being dirty is not
-revisited (--reset-cursor starts over from the oldest card).
+revisited (--reset-cursor starts over from the oldest card). A done card whose rechecks are not over keeps its
+workspace: the state file holds its id once the cursor passes it, and a later run takes it when they are.
 
 Output: one JSON line per action to --log, a summary JSON on stdout. --db, --cards, --log and --tz default to the
 config keys db, workspaces, rotation_log and owner_tz of --config or HIVE_CONFIG; --state defaults to
@@ -87,11 +88,14 @@ def state_path(log):
 
 
 def load_state(path):
+    """({pass: cursor}, {pass: [id of a held card]}) of the state file; without a readable one, the start."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError):
-        return {'cards': list(START), 'series_runs': list(START)}
-    return {k: list(data.get(k) or START) for k in ('cards', 'series_runs')}
+        data = {}
+    held = data.get('held') or {}
+    return ({k: list(data.get(k) or START) for k in ('cards', 'series_runs')},
+            {k: list(held.get(k) or []) for k in ('cards', 'series_runs')})
 
 
 def save_state(path, data):
@@ -114,6 +118,21 @@ def batch(conn, sql, cursor, cutoff, limit):
     k, cid = cursor
     rows = conn.execute(sql, (k, cutoff, k, cid, limit)).fetchall()
     return [(r['id'], r['k']) for r in rows]
+
+
+def recheck_pending(conn, now):
+    """The done cards whose acceptance still runs again (the dispatcher's own condition), so needs their workspace."""
+    return {r['id'] for r in conn.execute("""SELECT id FROM cards WHERE state='done' AND recheck_due IS NOT NULL
+                                             AND (recheck_until IS NULL OR ?<recheck_until)
+                                             AND (recheck_max IS NULL OR recheck_attempts<recheck_max)""", (now,))}
+
+
+def let_go(conn, held, pending, cursor):
+    """[(card_id, finish)] of the held cards no recheck needs any more. One that finished again since, or is no longer
+    final, is left out: its new finish lies after the cursor."""
+    rows = [conn.execute(f'SELECT id, {KEY} AS k FROM cards WHERE id=? AND {KEY}<=? AND {FINAL}',
+                         (cid, cursor[0])).fetchone() for cid in held if cid not in pending]
+    return [(r['id'], r['k']) for r in rows if r is not None]
 
 
 def news(conn, cid):
@@ -321,11 +340,12 @@ def free_bytes(path):
 
 
 class Run:
-    def __init__(self, root, out, now, apply, started, max_seconds, max_depth):
+    def __init__(self, root, out, now, apply, started, max_seconds, max_depth, pending=frozenset()):
         self.root, self.out, self.now, self.apply = root, out, now, apply
         self.deadline, self.max_depth = started + max_seconds, max_depth
         # The checkouts of a batch come after the walk of all its cards: half of the time is theirs.
         self.walk_until = started + max_seconds / 2
+        self.pending = pending  # cards whose workspace a recheck still needs
         self.items = []
 
     def log(self, **item):
@@ -346,6 +366,8 @@ class Run:
             if time.monotonic() > self.walk_until:
                 break
             taken.append(cid)
+            if cid in self.pending:
+                continue
             try:
                 ws = workspace(self.root, cid)
             except Skip as exc:
@@ -403,6 +425,8 @@ class Run:
             if time.monotonic() > self.deadline:
                 break
             finished.append(cid)
+            if cid in self.pending:
+                continue
             item = {'card': cid, 'what': 'workspace', 'path': str(self.root / cid)}
             try:
                 ws = workspace(self.root, cid)
@@ -430,6 +454,14 @@ def advance(cursor, picked, finished):
     return [k, cid]
 
 
+def settle(cursor, held, freed, picked, finished, pending):
+    """(cursor, held cards) after a pass over `freed` (let_go) and then `picked` that finished the prefix `finished`: a
+    card with rechecks to come is held once the cursor passes it, a freed one until it is finished."""
+    passed = finished[len(freed):]
+    kept = [cid for cid in held if cid in pending] + [cid for cid, _ in freed[len(finished):]]
+    return advance(cursor, picked, passed), kept + [cid for cid in passed if cid in pending]
+
+
 def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now=None, *,
            series_age_hours=SERIES_AGE_HOURS, batch_size=BATCH, state=None, max_depth=MAX_DEPTH,
            max_seconds=MAX_SECONDS, reset_cursor=False):
@@ -439,24 +471,29 @@ def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now
     started = time.monotonic()
     root = Path(os.path.realpath(cards_dir))
     state = Path(state) if state else state_path(log)
-    cursors = {'cards': list(START), 'series_runs': list(START)} if reset_cursor else load_state(state)
+    cursors, held = load_state(os.devnull if reset_cursor else state)
     before = free_bytes(root)
     conn = store.connect_readonly(db)
     Path(log).parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(log, 'a', encoding='utf-8') as out:
-            run = Run(root, out, now, apply, started, max_seconds, max_depth)
+            pending = recheck_pending(conn, now)
+            run = Run(root, out, now, apply, started, max_seconds, max_depth, pending)
             cards = batch(conn, CARDS_SQL, cursors['cards'], now - min_age_hours * 3600, batch_size)
-            done_cards = run.cards(cards)
+            freed_cards = let_go(conn, held['cards'], pending, cursors['cards'])
+            done_cards = run.cards(freed_cards + cards)
             series = batch(conn, SERIES_SQL, cursors['series_runs'], now - series_age_hours * 3600, batch_size)
-            done_series = run.series(conn, series)
+            freed_series = let_go(conn, held['series_runs'], pending, cursors['series_runs'])
+            done_series = run.series(conn, freed_series + series)
     finally:
         conn.close()
-    new = {'cards': advance(cursors['cards'], cards, done_cards),
-           'series_runs': advance(cursors['series_runs'], series, done_series)}
+    new, hold = {}, {}
+    new['cards'], hold['cards'] = settle(cursors['cards'], held['cards'], freed_cards, cards, done_cards, pending)
+    new['series_runs'], hold['series_runs'] = settle(cursors['series_runs'], held['series_runs'], freed_series, series,
+                                                     done_series, pending)
     if apply:
-        save_state(state, new)
-    late = len(done_cards) < len(cards) or len(done_series) < len(series)
+        save_state(state, {**new, 'held': hold} if any(hold.values()) else new)
+    late = len(done_cards) < len(freed_cards) + len(cards) or len(done_series) < len(freed_series) + len(series)
     items = run.items
     after = free_bytes(root)
 
@@ -469,6 +506,7 @@ def rotate(db, cards_dir, log, tz, min_age_hours=MIN_AGE_HOURS, apply=False, now
             'workspaces_removed': pick('workspace', None), 'workspaces_skipped': pick('workspace', 'skipped'),
             'items': items, 'cursor': new if apply else cursors, 'state': str(state),
             'more': late or len(cards) == batch_size or len(series) == batch_size, 'deadline_hit': late,
+            'held': len(set(hold['cards']) | set(hold['series_runs'])),
             'freed_bytes': after - before if apply and before is not None and after is not None else None,
             'elapsed_s': round(time.monotonic() - started, 1)}
 
@@ -481,7 +519,7 @@ def summary(res):
             'build_removed': len(res.get('build_removed', [])), 'build_skipped': len(res.get('build_skipped', [])),
             'workspaces_removed': len(res.get('workspaces_removed', [])),
             'workspaces_skipped': len(res.get('workspaces_skipped', [])),
-            'more': res.get('more', False), 'deadline_hit': res.get('deadline_hit', False),
+            'held': res.get('held', 0), 'more': res.get('more', False), 'deadline_hit': res.get('deadline_hit', False),
             'freed_bytes': res.get('freed_bytes'), 'elapsed_s': res.get('elapsed_s'), 'cursor': res.get('cursor'),
             'skip_reasons': [f"{s['card']}/{Path(s['path']).name}: {s['reason']}" for s in skipped[:REASONS_SHOWN]]}
 

@@ -337,7 +337,9 @@ id]}`). Only an applied run moves a cursor, and a card is looked at once (`--res
 cards for the first half of `--max-seconds` (600), the rest is for their checkouts and the series runs, and the cursors
 stop before the first card it did not finish, one whose checkouts it had no time for included (`deadline_hit`).
 
-Before any removal the directory is searched for a `.git` entry at every depth
+A done card whose rechecks are not over keeps its workspace in both batches: once the cursor passes it, its id is in
+`held` of the state file (`{"cards": [id], "series_runs": [id]}`, absent when empty) and a later run takes it when no
+recheck is to come. Before any removal the directory is searched for a `.git` entry at every depth
 (`hidden_checkout`); one the run did not check itself keeps the directory, and the log names its path.
 
 - `cards`: final cards (`done`, `cancelled`, `blocked` without `wait_reason`) finished `--min-age-hours` (6) ago. Their
@@ -355,7 +357,7 @@ Before any removal the directory is searched for a `.git` entry at every depth
 A workspace must be a real directory directly inside the workspaces root; a symlink or anything resolving outside is
 skipped and logged. Each removal or skip is one JSON line in `rotation_log` (`what`: `checkout`, `build`,
 `workspace`); stdout is one summary `{apply, skipped_window, cards, series_runs, removed, skipped, build_removed,
-build_skipped, workspaces_removed, workspaces_skipped, more, deadline_hit, freed_bytes, elapsed_s, cursor,
+build_skipped, workspaces_removed, workspaces_skipped, held, more, deadline_hit, freed_bytes, elapsed_s, cursor,
 skip_reasons}` (`removed`/`skipped` count checkouts; `more` means the next run has cards waiting).
 
 ## Disputes
