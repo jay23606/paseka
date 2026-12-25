@@ -1,6 +1,6 @@
 //! `paseka-api`'s routes of the people (ADR-0130 section 4) over a fake garden's C7 socket: each
-//! request as the garden receives it, its answer or refusal passed through, and the requests
-//! refused before the garden is asked.
+//! request as the garden receives it, its answer passed through with the wall times and the topics
+//! this daemon adds, its refusal passed through, and the requests refused before it is asked.
 
 #![allow(clippy::unwrap_used)]
 
@@ -15,10 +15,11 @@ use common::bed::{
 use serde_json::{Value, json};
 
 /// Every route: method, target and a body the garden is asked for.
-const ROUTES: [(&str, &str, &str); 4] = [
+const ROUTES: [(&str, &str, &str); 5] = [
     ("GET", "/api/people", ""),
     ("GET", "/api/people/bob-sample", ""),
     ("GET", "/api/people/bob-sample/facts?part=current", ""),
+    ("GET", "/api/people/bob-sample/goals", ""),
     (
         "POST",
         "/api/people/bob-sample/important",
@@ -63,6 +64,29 @@ fn facts(entity: &str) -> Value {
     json!({"facts": [fact(entity)], "total": 3, "more": true})
 }
 
+fn shown_list() -> Value {
+    let mut page = list();
+    page["people"][0]["last_fact_local"] = json!("2023-11-18 09:33");
+    page["people"][1]["last_fact_local"] = json!("2023-11-17 05:46");
+    page
+}
+
+fn shown_card(entity: &str) -> Value {
+    let mut whole = card(entity);
+    let city = &mut whole["attributes"][0];
+    city["fact"]["valid_from_local"] = json!("2020-09-13 12:26");
+    city["stated_local"] = json!("2021-01-07 06:13");
+    city["topic"] = json!("main");
+    whole["contradictions"][0]["queued_local"] = json!("2023-11-14 22:16");
+    whole
+}
+
+fn shown_facts(entity: &str) -> Value {
+    let mut page = facts(entity);
+    page["facts"][0]["valid_from_local"] = json!("2020-09-13 12:26");
+    page
+}
+
 /// The garden's C7 answer to a request about people.
 fn answers(line: &str, input: &Value) -> (&'static str, Value) {
     let entity = || input["entity"].as_str().unwrap();
@@ -78,10 +102,12 @@ fn answers(line: &str, input: &Value) -> (&'static str, Value) {
     ("200 OK", answer)
 }
 
-/// A signed-in bed whose garden's socket is the second value, with nothing listening there.
+/// A signed-in bed of the zone UTC whose garden's socket is the second value, with nothing
+/// listening there.
 fn bed_without_a_garden() -> (Bed, PathBuf, String) {
     let bed = bed_with(None, |settings| {
         settings.garden = Some(settings.state.with_file_name("garden.sock"));
+        settings.timezone = Some("UTC".to_owned());
     });
     let socket = bed.dir.0.join("garden.sock");
     let cookie = sign_in(&bed);
@@ -125,7 +151,7 @@ fn the_list_passes_through_with_its_filter_and_page() {
     let filtered = json!({"q": "\u{430}\u{434}\u{430} 100%", "limit": 2, "offset": 4});
     for (target, input) in [("/api/people", json!({})), (filter, filtered)] {
         let page = send(&bed, &cookie, "GET", target, "");
-        assert_eq!((page.status, body(&page)), (200, list()), "{target}");
+        assert_eq!((page.status, body(&page)), (200, shown_list()), "{target}");
         assert_eq!(asked(&seen), [received("people", input)]);
     }
 }
@@ -140,8 +166,109 @@ fn a_card_passes_through_for_an_id_of_any_script_and_for_the_owner() {
     ] {
         let target = format!("/api/people/{segment}");
         let answer = send(&bed, &cookie, "GET", &target, "");
-        assert_eq!((answer.status, body(&answer)), (200, card(id)), "{target}");
+        assert_eq!(
+            (answer.status, body(&answer)),
+            (200, shown_card(id)),
+            "{target}"
+        );
         assert_eq!(asked(&seen), [received("person", json!({"entity": id}))]);
+    }
+}
+
+#[test]
+fn each_time_shown_has_its_wall_time_beside_it_and_an_absent_one_none() {
+    let summary = json!({"statements": [{"text": "A synthetic person.", "facts": ["f1"]}],
+        "written_at": 1_735_689_599.9, "model": "qb/small", "prompt_version": "1"});
+    let mut whole = card("bob-sample");
+    whole["summary"] = summary.clone();
+    whole["attributes"][0]["stated_at"] = json!(-0.5);
+    whole["contradictions"][0]["candidate"]["valid_from"] = json!(-86_400);
+    let mut page = facts("bob-sample");
+    let ended = &mut page["facts"][0];
+    ended["valid_from"] = json!(-86_401);
+    ended["valid_to"] = json!(-1.5);
+    ended["expires_at"] = json!(0);
+    let people = json!({"people": [
+        {"entity": "bob-sample", "name": "Bob Sample", "aliases": [], "facts": 0,
+         "important": false, "owner": false, "summary": summary},
+    ], "total": 1, "more": false});
+
+    let mut shown = [people.clone(), whole.clone(), page.clone()];
+    shown[0]["people"][0]["summary"]["written_local"] = json!("2024-12-31 23:59");
+    shown[1]["summary"]["written_local"] = json!("2024-12-31 23:59");
+    let city = &mut shown[1]["attributes"][0];
+    city["stated_local"] = json!("1969-12-31 23:59");
+    city["fact"]["valid_from_local"] = json!("2020-09-13 12:26");
+    city["topic"] = json!("main");
+    let queued = &mut shown[1]["contradictions"][0];
+    queued["candidate"]["valid_from_local"] = json!("1969-12-31 00:00");
+    queued["queued_local"] = json!("2023-11-14 22:16");
+    let ended = &mut shown[2]["facts"][0];
+    ended["valid_from_local"] = json!("1969-12-30 23:59");
+    ended["valid_to_local"] = json!("1969-12-31 23:59");
+    ended["expires_local"] = json!("1970-01-01 00:00");
+
+    let (bed, _, cookie) = bed_of_garden(move |line, _| {
+        let answer = match line {
+            "POST /v1/people HTTP/1.1" => &people,
+            "POST /v1/person HTTP/1.1" => &whole,
+            _ => &page,
+        };
+        ("200 OK", answer.clone())
+    });
+    let targets = [
+        "/api/people",
+        "/api/people/bob-sample",
+        "/api/people/bob-sample/facts?part=past",
+    ];
+    for (target, expected) in targets.iter().zip(shown) {
+        let answer = send(&bed, &cookie, "GET", target, "");
+        assert_eq!((answer.status, body(&answer)), (200, expected), "{target}");
+    }
+}
+
+#[test]
+fn each_attribute_of_a_card_has_the_topic_of_its_domain_or_else_of_its_words() {
+    let cases = [
+        ("birth_date", None, "main"),
+        ("Home-City", None, "main"),
+        ("passport_number", None, "documents"),
+        ("blood_type", None, "health"),
+        ("monthly_salary", None, "money"),
+        ("favorite_dish", None, "tastes"),
+        ("eye_color", None, "other"),
+        // `rent`, `city` and `id` stand inside other words.
+        ("current_project", None, "other"),
+        ("capacity", None, "other"),
+        ("video_codec", None, "other"),
+        // Two topics have a word of the name.
+        ("doctor_name", None, "health"),
+        ("tax_id", None, "documents"),
+        ("note", Some("finance"), "money"),
+        ("note", Some("transport"), "other"),
+        ("passport_number", Some("restaurants"), "tastes"),
+        // A domain the garden gained later.
+        ("blood_type", Some("astronomy"), "health"),
+        ("note", Some("astronomy"), "other"),
+    ];
+    let attributes = cases.map(|(attribute, domain, _)| {
+        let mut item = card("bob-sample")["attributes"][0].clone();
+        item["attribute"] = json!(attribute);
+        if let Some(domain) = domain {
+            item["fact"]["domain"] = json!(domain);
+        }
+        item
+    });
+    let (bed, _, cookie) = bed_of_garden(move |_, _| {
+        let mut whole = card("bob-sample");
+        whole["attributes"] = json!(attributes);
+        ("200 OK", whole)
+    });
+    let answer = body(&send(&bed, &cookie, "GET", "/api/people/bob-sample", ""));
+    let marked = answer["attributes"].as_array().unwrap();
+    assert_eq!(marked.len(), cases.len());
+    for (item, (attribute, domain, topic)) in marked.iter().zip(cases) {
+        assert_eq!(item["topic"], topic, "{attribute} of {domain:?}");
     }
 }
 
@@ -159,7 +286,11 @@ fn each_part_of_the_facts_passes_through_with_its_page() {
         ] {
             let target = format!("/api/people/%D0%B0%D0%B4%D0%B0/facts?part={part}{page}");
             let answer = send(&bed, &cookie, "GET", &target, "");
-            assert_eq!((answer.status, body(&answer)), (200, facts(id)), "{target}");
+            assert_eq!(
+                (answer.status, body(&answer)),
+                (200, shown_facts(id)),
+                "{target}"
+            );
             assert_eq!(asked(&seen), [received("person_facts", input)]);
         }
     }
@@ -255,6 +386,7 @@ fn an_id_that_is_empty_or_does_not_decode_is_404_without_the_garden() {
         for (method, action, text) in [
             ("GET", "", ""),
             ("GET", "/facts?part=current", ""),
+            ("GET", "/goals", ""),
             ("POST", "/important", mark),
         ] {
             let target = format!("/api/people/{id}{action}");

@@ -1,8 +1,8 @@
 //! The routes of `paseka-api` (ADR-0130 sections 3 and 4): the embedded client, the login and
-//! the session, the core settings, the plugins and the goals (ADR-0189) passed through the plugin
-//! host unchanged, the core's prompts (ADR-0138), the day summaries (ADR-0188) and the
-//! day's meetings (ADR-0194) through the engine's C6 socket, and the people through the garden's
-//! C7 socket.
+//! the session, the core settings, the plugins and the goals (ADR-0189) through the plugin host,
+//! the core's prompts (ADR-0138), the day summaries (ADR-0188) and the day's meetings (ADR-0194)
+//! through the engine's C6 socket, and the people, those of goals and summaries among them,
+//! through the garden's C7 socket.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -24,12 +24,16 @@ use crate::assets;
 use crate::board::{self, Board};
 use crate::config::Settings;
 use crate::engine::{self, Engine};
+use crate::goals;
 use crate::gzip;
 use crate::host::{self, Host, Refusal};
 use crate::http::{self, Request, Response};
 use crate::models;
 use crate::people;
 use crate::session::{self, Refused, Store};
+use crate::times;
+use crate::topics;
+use crate::who::Garden;
 use paseka_civil::Zone;
 
 /// The most connections served at once.
@@ -397,26 +401,77 @@ impl Server {
     /// The goals through the plugin host (ADR-0130 section 4): the list, one goal, and the
     /// owner's changes of one.
     fn goals(&self, request: &Request, parts: &[&str]) -> Response {
-        match goal_call(request, parts) {
-            Ok((op, fields)) => self.ask(op, &fields),
-            Err(refused) => refused,
+        let (op, fields) = match goal_call(request, parts) {
+            Ok(call) => call,
+            Err(refused) => return refused,
+        };
+        let answer = self.host_answer(op, &fields).map(|mut answer| {
+            self.finish_goals(&mut answer, &mut self.garden());
+            answer
+        });
+        answered(answer)
+    }
+
+    /// The garden for one answer of this daemon.
+    fn garden(&self) -> Garden<'_> {
+        Garden::new(self.settings.garden.as_deref())
+    }
+
+    /// Gives a goal, or each goal of a list, the wall time of its journal's entries and its
+    /// `people_now`; when `garden` refuses, `people_refusal` says why.
+    fn finish_goals(&self, answer: &mut Value, garden: &mut Garden<'_>) {
+        times::with_local(answer, &["at"], &|t| self.local_time(t));
+        let learned = if let Some(list) = answer.get_mut("aims").and_then(Value::as_array_mut) {
+            goals::with_people(list, garden)
+        } else {
+            goals::with_people(std::slice::from_mut(answer), garden)
+        };
+        if let Err(refused) = learned {
+            answer["people_refusal"] = refused.body()["refusal"].clone();
         }
     }
 
-    /// The people through the garden (ADR-0130 section 4): the list, one card, its facts and the
-    /// owner's important mark.
+    /// The people through the garden (ADR-0130 section 4): the list, one card, its facts, its
+    /// goals and the owner's important mark.
     fn people(&self, request: &Request, parts: &[&str]) -> Response {
-        let Some(garden) = self.settings.garden.as_deref() else {
-            return refusal(
-                404,
-                "not_configured",
-                "the garden is not configured: set garden.socket",
-            );
-        };
-        match people::asked(request, parts).and_then(|ask| people::answer(garden, &ask)) {
-            Ok(answer) => Response::json(200, &answer),
-            Err(refused) => Response::json(refused.status(), &refused.body()),
+        answered(match (request.method.as_str(), parts) {
+            ("GET", ["people", id, "goals"]) => self.person_goals(request, id),
+            _ => self.garden_people(request, parts),
+        })
+    }
+
+    /// The garden's own answer about people, with the wall time beside each time it shows and the
+    /// topic of each attribute of a card.
+    fn garden_people(&self, request: &Request, parts: &[&str]) -> Result<Value, Refusal> {
+        let garden = self.settings.garden.as_deref();
+        let garden = garden.ok_or_else(people::not_configured)?;
+        let ask = people::asked(request, parts)?;
+        let mut answer = people::answer(garden, &ask)?;
+        times::with_local(&mut answer, &people::TIMES, &|t| self.local_time(t));
+        if matches!(ask, people::Ask::Card(_)) {
+            topics::mark(&mut answer);
         }
+        Ok(answer)
+    }
+
+    /// The goals linked to the person `segment` names, in the query's `state` when given: the
+    /// garden tells the ids that stand for the person, the host the goals kept under any of them.
+    fn person_goals(&self, request: &Request, segment: &str) -> Result<Value, Refusal> {
+        let asked = people::entity(segment)?;
+        let mut garden = self.garden();
+        garden.learn([asked.as_str()])?;
+        let person = garden
+            .person(&asked)
+            .ok_or_else(|| Refusal::new("not_found", "no such person"))?;
+        let mut lists = Vec::new();
+        for ids in goals::ids_of(&asked, person).chunks(goals::MAX_IDS) {
+            let mut fields = vec![("people", json!(ids))];
+            fields.extend(state_field(request));
+            lists.push(self.host_answer("aims_heads", &fields)?);
+        }
+        let mut answer = goals::joined(lists)?;
+        self.finish_goals(&mut answer, &mut garden);
+        Ok(answer)
     }
 
     /// The core's prompts through the engine (ADR-0138 section 6): list, one with its versions,
@@ -443,7 +498,7 @@ impl Server {
         });
         match checked {
             Ok(mut answer) => {
-                self.with_at_local(&mut answer);
+                times::with_local(&mut answer, &["at"], &|t| self.local_time(t));
                 Response::json(200, &answer)
             }
             Err(refused) => Response::json(refused.status(), &refused.body()),
@@ -485,7 +540,7 @@ impl Server {
     /// The summary of the past day `day` through the engine (ADR-0188 section 7): C6
     /// `day_summary` with `generate`, so that the first opening of a day without one has it
     /// written; the answer checked against C6 and passed on with `generated_local`, the install's
-    /// `YYYY-MM-DD HH:MM` of the summary's `generated_at`.
+    /// `YYYY-MM-DD HH:MM` of the summary's `generated_at`, and the ids of its people.
     fn day_summary(&self, engine: &dyn Engine, day: &str) -> Result<Value, Refusal> {
         let input = serde_json::to_value(DaySummaryRequest {
             day: day.to_owned(),
@@ -497,13 +552,32 @@ impl Server {
                 .and_then(serde_json::to_value)
                 .map_err(|_| Refusal::new("internal", "the engine's answer is not C6"))
         })?;
-        let at = answer
-            .pointer("/summary/generated_at")
-            .and_then(Value::as_i64);
-        if let (Some(at), Some(summary)) = (at, answer.get_mut("summary")) {
-            summary["generated_local"] = json!(self.local_time(at));
-        }
+        times::with_local(&mut answer, &["generated_at"], &|t| self.local_time(t));
+        self.with_person_ids(&mut answer);
         Ok(answer)
+    }
+
+    /// Gives each of the people of a day summary whose name names exactly one person, not the
+    /// owner, the `entity` of that person; when the garden refuses, `people_refusal` says why.
+    fn with_person_ids(&self, answer: &mut Value) {
+        let people = answer.pointer_mut("/summary/people");
+        let Some(people) = people.and_then(Value::as_array_mut) else {
+            return;
+        };
+        let names: Vec<&str> = people.iter().filter_map(|p| p["name"].as_str()).collect();
+        match self.garden().named(&names) {
+            Ok(ids) => {
+                for person in people {
+                    let id = person["name"].as_str().and_then(|name| ids.get(name));
+                    if let Some(id) = id {
+                        person["entity"] = json!(id);
+                    }
+                }
+            }
+            Err(refused) => {
+                answer["people_refusal"] = refused.body()["refusal"].clone();
+            }
+        }
     }
 
     /// The meetings of the date `day` through the engine (ADR-0194 section 3): C6 `day_meetings`,
@@ -525,21 +599,6 @@ impl Server {
             .filter(|meetings| answer_holds(meetings, day))
             .and_then(|meetings| serde_json::to_value(meetings).ok())
             .ok_or_else(|| Refusal::new("internal", "the engine's answer is not C6"))
-    }
-
-    /// `value` with `at_local`, the install's `YYYY-MM-DD HH:MM` of `at`, beside every `at` of
-    /// its objects at any depth: the browser shows that text and converts no epoch.
-    fn with_at_local(&self, value: &mut Value) {
-        match value {
-            Value::Object(fields) => {
-                if let Some(at) = fields.get("at").and_then(Value::as_i64) {
-                    fields.insert("at_local".into(), json!(self.local_time(at)));
-                }
-                fields.values_mut().for_each(|v| self.with_at_local(v));
-            }
-            Value::Array(items) => items.iter_mut().for_each(|v| self.with_at_local(v)),
-            _ => {}
-        }
     }
 
     /// The agents' pending proposals of core prompts for Home, oldest first, each with
@@ -686,10 +745,12 @@ impl Server {
     }
 
     fn ask(&self, op: &str, fields: &[(&str, Value)]) -> Response {
-        match host::request(op, fields).and_then(|request| self.host.ask(&request)) {
-            Ok(result) => Response::json(200, &result),
-            Err(refused) => Response::json(refused.status(), &refused.body()),
-        }
+        answered(self.host_answer(op, fields))
+    }
+
+    /// The host's result of `op` with `fields`.
+    fn host_answer(&self, op: &str, fields: &[(&str, Value)]) -> Result<Value, Refusal> {
+        host::request(op, fields).and_then(|request| self.host.ask(&request))
     }
 
     fn settings_set(&self, name: &str, body: Option<Value>) -> Response {
@@ -867,7 +928,10 @@ impl Server {
             (waiting, goals, (snapshot, proposals))
         });
         let (waiting, waiting_refusal) = match waiting {
-            Ok(list) => (self.with_local_times(list), Value::Null),
+            Ok(mut list) => {
+                times::with_local(&mut list, &["created_at"], &|t| self.local_time(t));
+                (list, Value::Null)
+            }
             Err(refused) => (Value::Null, refused.body()["refusal"].clone()),
         };
         let (goals, goals_refusal) = match goals {
@@ -1040,20 +1104,6 @@ impl Server {
             secs % 3600 / 60
         )
     }
-
-    /// The host's waiting entries with `created_local`, the install's `YYYY-MM-DD HH:MM` of
-    /// `created_at`: the browser shows that text and converts no epoch.
-    fn with_local_times(&self, mut list: Value) -> Value {
-        if let Some(entries) = list.as_array_mut() {
-            for entry in entries {
-                let at = entry.get("created_at").and_then(Value::as_i64);
-                if let (Some(at), Some(fields)) = (at, entry.as_object_mut()) {
-                    fields.insert("created_local".into(), json!(self.local_time(at)));
-                }
-            }
-        }
-        list
-    }
 }
 
 /// The zone of `engine.timezone`, else of `/etc/localtime`, else UTC: the plugin host's choice.
@@ -1084,6 +1134,14 @@ fn minutes_of(text: &str) -> i64 {
 fn date_of_days(days: i64) -> String {
     let (y, m, d) = paseka_civil::civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// The response of an answer, or of the refusal in its place.
+fn answered(answer: Result<Value, Refusal>) -> Response {
+    match answer {
+        Ok(answer) => Response::json(200, &answer),
+        Err(refused) => Response::json(refused.status(), &refused.body()),
+    }
 }
 
 fn refusal(status: u16, code: &str, message: &str) -> Response {
@@ -1227,8 +1285,7 @@ type Field = (&'static str, Value);
 fn goal_call(request: &Request, parts: &[&str]) -> Result<(&'static str, Vec<Field>), Response> {
     let (op, id) = match (request.method.as_str(), parts) {
         ("GET", ["goals"]) => {
-            let state = request.param("state").map(|state| ("state", json!(state)));
-            return Ok(("aims_heads", state.into_iter().collect()));
+            return Ok(("aims_heads", state_field(request).into_iter().collect()));
         }
         ("GET", ["goals", id]) => ("aim_get", id),
         ("POST", ["goals", id, "state"]) => ("aim_state", id),
@@ -1276,6 +1333,11 @@ fn goal_call(request: &Request, parts: &[&str]) -> Result<(&'static str, Vec<Fie
     fields.push(change);
     fields.push(("cause", json!({"actor": "owner", "reason": reason})));
     Ok((op, fields))
+}
+
+/// The state of the goals the query asks for, as a field of a host request.
+fn state_field(request: &Request) -> Option<Field> {
+    request.param("state").map(|state| ("state", json!(state)))
 }
 
 /// The goal's id a path names: a positive whole number in digits only.
