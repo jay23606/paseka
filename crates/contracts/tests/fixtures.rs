@@ -295,6 +295,11 @@ fn c6_fixtures_match_the_types() {
     roundtrip::<c::CorePromptRestoreRequest>("c6/valid/CorePromptRestoreRequest.version.json");
     roundtrip::<c::CorePromptSetRequest>("c6/valid/CorePromptSetRequest.basic.json");
     roundtrip::<c::CorePrompts>("c6/valid/CorePrompts.seeded.json");
+    roundtrip::<c::DayMeetings>("c6/valid/DayMeetings.connected.json");
+    roundtrip::<c::DayMeetings>("c6/valid/DayMeetings.failed.json");
+    roundtrip::<c::DayMeetings>("c6/valid/DayMeetings.none.json");
+    roundtrip::<c::DayMeetings>("c6/valid/DayMeetings.not_connected.json");
+    roundtrip::<c::DayMeetingsRequest>("c6/valid/DayMeetingsRequest.date.json");
     roundtrip::<c::DaySummary>("c6/valid/DaySummary.empty_day.json");
     roundtrip::<c::DaySummaryAnswer>("c6/valid/DaySummaryAnswer.failed.json");
     roundtrip::<c::DaySummaryAnswer>("c6/valid/DaySummaryAnswer.pending.json");
@@ -399,11 +404,13 @@ fn c6_fixtures_match_the_types() {
     roundtrip::<c::TurnReport>("c6/valid/TurnReport.unknown.json");
     roundtrip::<c::TurnState>("c6/valid/TurnState.dropped.json");
     refused::<c::CorePromptRestoreRequest>("c6/invalid/CorePromptRestoreRequest.extra_text.json");
+    refused::<c::DayMeetingsRequest>("c6/invalid/DayMeetingsRequest.extra_query.json");
     refused::<c::DetachedTurnRequest>("c6/invalid/DetachedTurnRequest.extra_session.json");
     refused::<c::DraftBugReportRequest>("c6/invalid/DraftBugReportRequest.extra_tools.json");
     refused::<c::InboxTurnsRequest>("c6/invalid/InboxTurnsRequest.extra_field.json");
     refused::<c::InjectResponse>("c6/invalid/InjectResponse.extra_field.json");
     refused::<c::InterruptRequest>("c6/invalid/InterruptRequest.extra_field.json");
+    refused::<c::Meeting>("c6/invalid/Meeting.extra_guests.json");
     refused::<c::ProviderSignals>("c6/invalid/ProviderSignals.extra_reason.json");
 }
 
@@ -662,6 +669,8 @@ fn c11_fixtures_match_the_types() {
     use paseka_contracts::generated::c11 as c;
     roundtrip::<c::AssistantCall>("c11/valid/AssistantCall.send.json");
     roundtrip::<c::AssistantReply>("c11/valid/AssistantReply.awaiting.json");
+    roundtrip::<c::AssistantReply>("c11/valid/AssistantReply.events.json");
+    roundtrip::<c::AssistantReply>("c11/valid/AssistantReply.no_grant.json");
     roundtrip::<c::AssistantReply>("c11/valid/AssistantReply.search.json");
     roundtrip::<c::BrokerCall>("c11/valid/BrokerCall.confirmed_send.json");
     roundtrip::<c::BrokerCall>("c11/valid/BrokerCall.draft_body.json");
