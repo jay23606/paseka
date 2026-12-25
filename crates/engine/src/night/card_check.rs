@@ -20,7 +20,7 @@ pub const VERIFY_SYSTEM: &str = include_str!("card_verify.txt");
 /// The system prompt of the comparison of the places where a person lives now.
 pub const HOMES_SYSTEM: &str = include_str!("card_homes.txt");
 /// The version of the three prompts, kept with every change and question.
-pub const CARD_PROMPT_VERSION: &str = "card-v2";
+pub const CARD_PROMPT_VERSION: &str = "card-v3";
 /// Findings of one call against the sources at most.
 pub const VERIFY_BATCH: usize = 8;
 

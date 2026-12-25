@@ -6475,7 +6475,7 @@ fn stage_h_checks_a_card_against_the_sources_and_hands_over_what_stands() {
     let done = done.lock().unwrap();
     assert_eq!(done.len(), 1);
     assert_eq!(done[0]["entity"], "p-ada");
-    assert_eq!(done[0]["judge"], "model-a card-v2");
+    assert_eq!(done[0]["judge"], "model-a card-v3");
     assert_eq!(done[0]["checked"], json!(["f-porto", "f-cat", "f-son"]));
     assert_eq!(
         done[0]["findings"],
