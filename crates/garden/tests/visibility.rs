@@ -322,7 +322,7 @@ fn a_person_dense_search_over_the_resident_matrix_scores_only_the_facts_they_see
 }
 
 /// Every C7 method but `search` and `pointers`, each with an input it decodes.
-fn owner_only_methods() -> [(&'static str, Value); 30] {
+fn owner_only_methods() -> [(&'static str, Value); 32] {
     [
         (
             "propose",
