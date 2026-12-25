@@ -29,6 +29,22 @@ here and an ADR with `Affects: contract:<id>`. `cargo xtask contracts --base <re
   summary of them, 1 to 100, 5 when absent. `max_usd` and `weekly_share` bound stage g too, inside
   the same budget as stages a and c. Fixture `root.night_full`.
 
+## C7 0.29.0
+- New methods `people_named` and `people_now` (additive, ADR-0178 section 10). `PeopleNamedRequest`
+  (1 to 50 `names`) is answered by `PeopleNamedResponse`: per name, in order, a `NamedPerson` with
+  its `NameStatus` (`known`, `unknown` or `ambiguous`) and, when `known`, the `PersonRef` (`entity`,
+  `name`, `owner`). `PeopleNowRequest` (1 to 200 `entities`) is answered by `PeopleNowResponse`: per
+  id, in order, an `EntityNow` with its `EntityStatus` (`person`, `unknown` or `not_person`) and the
+  id of the live person, and those `people`, each once as a `PersonNow` (`entity`, `name`, `owner`
+  and `merged`, every id merged into them). Each answer is at most 512 KiB, its names cut to 240
+  characters when it would take more. Both only read and are the owner's alone. No existing method
+  or definition changes, but for the text of `ErrorCode`. Fixtures `PeopleNamedRequest.two`,
+  `PeopleNamedResponse.mixed`, `PeopleNowRequest.two`, `PeopleNowResponse.mixed`,
+  `PeopleNowResponse.nobody`, `PeopleNamedRequest.no_names`, `PeopleNamedRequest.names_over`,
+  `PeopleNamedRequest.extra_view`, `NamedPerson.unknown_status`, `PersonRef.missing_owner`,
+  `PeopleNowRequest.no_entities`, `PeopleNowRequest.entities_over`, `PeopleNowRequest.extra_view`,
+  `EntityNow.missing_status` and `PersonNow.missing_merged`.
+
 ## C7 0.28.0
 - New methods `summary_take` and `summary_done` (additive, ADR-0199 section 7). `SummaryTakeRequest`
   (`min_facts`, the optional `limit`, at most 100, and `skip`) is answered by `SummaryTakeResponse`:

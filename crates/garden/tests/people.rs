@@ -1,6 +1,7 @@
-//! C7 `people` and `person_important` (ADR-0178 section 10): the page of people, its order, search
-//! and bounds, which facts it counts, and the owner's mark over merges, their undo and a garden
-//! rebuilt from the archive. All people are fictional.
+//! C7 `people`, `people_named`, `people_now` and `person_important` (ADR-0178 section 10): the page
+//! of people, its order, search and bounds, which facts it counts, who a name is and whom an id
+//! stands for over merges, splits and their undo, and the owner's mark over merges, their undo and
+//! a garden rebuilt from the archive. All people are fictional.
 
 #![allow(missing_docs, clippy::unwrap_used, clippy::cast_precision_loss)]
 
@@ -9,12 +10,13 @@ mod support;
 use paseka_garden::api::{ApiError, Garden};
 use paseka_garden::decisions::{Decision, DecisionKind};
 use paseka_garden::model::{EntityKind, Fact, Sensitivity};
+use paseka_garden::people::{MAX_IDS, MAX_NAMES, MAX_PAGE_BYTES};
 use paseka_garden::store::{MergeOrigin, OWNER, Store, StoreError};
 use paseka_garden::wire::c7;
 use serde_json::json;
 use support::{
-    DECIDED, accept, apply, archive_decisions, archive_records, attributed, bulk_import, cand,
-    entity, entity_id, entity_named, fact, fed, lexical, lexical_garden, merge, people_page,
+    DECIDED, accept, all_rows, apply, archive_decisions, archive_records, attributed, bulk_import,
+    cand, entity, entity_id, entity_named, fact, fed, lexical, lexical_garden, merge, people_page,
     settle, unresolved_garden,
 };
 
@@ -486,4 +488,385 @@ fn a_mark_whose_key_names_two_people_is_refused() {
         ]
     );
     assert_eq!(important(&new), Vec::<String>::new());
+}
+
+/// What C7 `people_named` answers for `names`, within its bound of bytes.
+fn answers(g: &Garden, names: &[&str]) -> Vec<c7::NamedPerson> {
+    let req = c7::PeopleNamedRequest {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+    };
+    let answer = g.garden_people_named(&req).unwrap();
+    assert!(serde_json::to_vec(&answer).unwrap().len() <= MAX_PAGE_BYTES);
+    answer.answers
+}
+
+/// Per name the id of the person it names, else the status of its answer.
+fn named(g: &Garden, names: &[&str]) -> Vec<String> {
+    answers(g, names)
+        .into_iter()
+        .map(|a| {
+            a.person
+                .map_or_else(|| a.status.as_str().to_owned(), |p| p.entity)
+        })
+        .collect()
+}
+
+/// What C7 `people_now` answers for `ids`.
+fn asked_now(g: &Garden, ids: &[&str]) -> Result<c7::PeopleNowResponse, ApiError> {
+    g.garden_people_now(&c7::PeopleNowRequest {
+        entities: ids.iter().map(|id| (*id).to_owned()).collect(),
+    })
+}
+
+/// A person's id and the ids merged into them.
+type WithMerged = (String, Vec<String>);
+
+/// Per id the live person it stands for, else the status of its answer; and each of those people
+/// with the ids merged into them.
+fn standing(g: &Garden, ids: &[&str]) -> (Vec<String>, Vec<WithMerged>) {
+    let answer = asked_now(g, ids).unwrap();
+    let answers = answer
+        .answers
+        .into_iter()
+        .map(|a| a.entity.unwrap_or_else(|| a.status.as_str().to_owned()))
+        .collect();
+    let people = answer.people.into_iter().map(|p| (p.entity, p.merged));
+    (answers, people.collect())
+}
+
+/// `people`, each with the ids merged into them, as [`standing`] answers them.
+fn with_merged(people: &[(&str, &[&str])]) -> Vec<WithMerged> {
+    people
+        .iter()
+        .map(|(id, merged)| {
+            let merged = merged.iter().map(|m| (*m).to_owned()).collect();
+            ((*id).to_owned(), merged)
+        })
+        .collect()
+}
+
+#[test]
+fn a_name_or_an_alias_names_its_person_and_a_likeness_or_an_id_names_nobody() {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .keep_owner("Ada Example", &["Addie".to_owned()])
+        .unwrap();
+    let people: [(&str, &str, &[&str]); 2] = [
+        ("p-mira", "Mira Velde", &["Mimi"]),
+        ("p-marina", "Marina", &[]),
+    ];
+    for (id, name, aliases) in people {
+        store
+            .upsert_entity(&entity(id, EntityKind::Person, name, aliases))
+            .unwrap();
+    }
+    let g = lexical(store);
+    let cyrillic = "\u{41c}\u{438}\u{440}\u{430} \u{412}\u{435}\u{43b}\u{44c}\u{434}\u{435}";
+    for (name, want) in [
+        ("Mira Velde", "p-mira"),
+        ("  mira   VELDE ", "p-mira"),
+        ("mimi", "p-mira"),
+        (cyrillic, "p-mira"),
+        ("ada example", OWNER),
+        ("ADDIE", OWNER),
+        ("Martina", "unknown"),
+        ("Ada Exampla", "unknown"),
+        ("p-mira", "unknown"),
+        (OWNER, "unknown"),
+        ("Nobody", "unknown"),
+        ("  ", "unknown"),
+    ] {
+        assert_eq!(named(&g, &[name]), [want], "{name:?}");
+    }
+    let known = |entity: &str, name: &str, owner: bool| c7::NamedPerson {
+        status: c7::NameStatus::Known,
+        person: Some(c7::PersonRef {
+            entity: entity.into(),
+            name: name.into(),
+            owner,
+        }),
+    };
+    let nobody = c7::NamedPerson {
+        status: c7::NameStatus::Unknown,
+        person: None,
+    };
+    assert_eq!(
+        answers(&g, &["Mimi", "Nobody", "Addie"]),
+        [
+            known("p-mira", "Mira Velde", false),
+            nobody,
+            known(OWNER, "Ada Example", true),
+        ]
+    );
+}
+
+#[test]
+fn two_people_of_one_name_are_ambiguous_until_one_is_merged_away() {
+    let mut store = Store::open_in_memory().unwrap();
+    store
+        .keep_owner("Ada Example", &["Ada".to_owned()])
+        .unwrap();
+    let cyrillic_mira = "\u{41c}\u{438}\u{440}\u{430}";
+    let people: [(&str, &str, &[&str]); 5] = [
+        ("p-ada", "Ada", &[]),
+        ("p-sasha", "Sasha Reed", &[]),
+        ("p-reed", "Alex Reed", &["sasha  reed"]),
+        ("p-mira", cyrillic_mira, &[]),
+        ("p-accent", "M\u{ed}ra", &[]),
+    ];
+    for (id, name, aliases) in people {
+        store
+            .upsert_entity_unresolved(&entity(id, EntityKind::Person, name, aliases))
+            .unwrap();
+    }
+    let mut g = lexical(store);
+    assert_eq!(named(&g, &["Ada", "Ada Example"]), ["ambiguous", OWNER]);
+    assert_eq!(
+        named(&g, &["Mira", "M\u{ed}ra"]),
+        ["ambiguous", "p-accent"],
+        "an equal name comes before an equal transliteration"
+    );
+
+    let sashas = ["Sasha Reed", "Alex Reed"];
+    assert_eq!(named(&g, &sashas), ["ambiguous", "p-reed"]);
+    let id = merge(&mut g, "p-reed", "p-sasha", NOW);
+    assert_eq!(named(&g, &sashas), ["p-sasha", "p-sasha"]);
+    g.store_mut().unmerge(id, "owner", NOW + 1).unwrap();
+    assert_eq!(named(&g, &sashas), ["ambiguous", "p-reed"]);
+}
+
+#[test]
+fn an_entity_of_another_kind_neither_answers_nor_makes_a_name_ambiguous() {
+    let mut store = Store::open_in_memory().unwrap();
+    for (id, kind, name) in [
+        ("p-linden", EntityKind::Person, "Linden"),
+        ("i-linden", EntityKind::Item, "Linden"),
+        ("i-boat", EntityKind::Item, "Boat"),
+    ] {
+        store.upsert_entity(&entity(id, kind, name, &[])).unwrap();
+    }
+    assert_eq!(
+        named(&lexical(store), &["Linden", "Boat"]),
+        ["p-linden", "unknown"]
+    );
+}
+
+#[test]
+fn ids_follow_a_chain_of_merges_and_each_undo() {
+    let mut g = three();
+    g.store_mut()
+        .upsert_entity(&entity("i-boat", EntityKind::Item, "Boat", &[]))
+        .unwrap();
+    let all = ["p-cy", "p-nobody", "p-ada", "i-boat", "p-bob"];
+    let apart = (
+        ["p-cy", "unknown", "p-ada", "not_person", "p-bob"]
+            .map(String::from)
+            .to_vec(),
+        with_merged(&[("p-cy", &[]), ("p-ada", &[]), ("p-bob", &[])]),
+    );
+    let paired = (
+        ["p-cy", "unknown", "p-bob", "not_person", "p-bob"]
+            .map(String::from)
+            .to_vec(),
+        with_merged(&[("p-cy", &[]), ("p-bob", &["p-ada"])]),
+    );
+    let one = (
+        ["p-cy", "unknown", "p-cy", "not_person", "p-cy"]
+            .map(String::from)
+            .to_vec(),
+        with_merged(&[("p-cy", &["p-ada", "p-bob"])]),
+    );
+    assert_eq!(standing(&g, &all), apart);
+    let first = merge(&mut g, "p-ada", "p-bob", NOW);
+    assert_eq!(standing(&g, &all), paired);
+    let second = merge(&mut g, "p-bob", "p-cy", NOW + 1);
+    assert_eq!(standing(&g, &all), one);
+    g.store_mut().unmerge(second, "owner", NOW + 2).unwrap();
+    assert_eq!(standing(&g, &all), paired);
+    g.store_mut().unmerge(first, "owner", NOW + 3).unwrap();
+    assert_eq!(standing(&g, &all), apart);
+}
+
+#[test]
+fn a_merge_across_kinds_carries_the_id_and_the_name_to_the_survivors_kind_until_its_undo() {
+    let mut g = three();
+    g.store_mut()
+        .upsert_entity(&entity("i-boat", EntityKind::Item, "Boat", &[]))
+        .unwrap();
+    let ids = ["i-boat", "p-ada"];
+    let names = ["Boat", "Ada"];
+    let origin = MergeOrigin::new("night");
+    let (item, ada) = (entity_id("i-boat"), entity_id("p-ada"));
+    for (from, into, answers, people, who) in [
+        (
+            &item,
+            &ada,
+            ["p-ada", "p-ada"],
+            with_merged(&[("p-ada", &["i-boat"])]),
+            ["p-ada", "p-ada"],
+        ),
+        (
+            &ada,
+            &item,
+            ["not_person", "not_person"],
+            Vec::new(),
+            ["unknown", "unknown"],
+        ),
+    ] {
+        let merged = g
+            .store_mut()
+            .merge_across_kinds(from, into, &origin, NOW)
+            .unwrap();
+        assert_eq!(
+            standing(&g, &ids),
+            (answers.map(String::from).to_vec(), people)
+        );
+        assert_eq!(named(&g, &names), who);
+        g.store_mut().unmerge(merged.id, "owner", NOW).unwrap();
+        assert_eq!(
+            standing(&g, &ids),
+            (
+                vec!["not_person".to_owned(), "p-ada".to_owned()],
+                with_merged(&[("p-ada", &[])])
+            )
+        );
+        assert_eq!(named(&g, &names), ["unknown", "p-ada"]);
+    }
+}
+
+#[test]
+fn a_split_leaves_the_id_with_the_person_who_kept_it() {
+    let said = |id: &str| fact(id, "p-ada", &format!("Said in {id}."), NOW - 9, NOW - 9);
+    let mut g = lexical_garden(&[("p-ada", "Ada")], &[said("f-1"), said("f-2")]);
+    let order = c7::SplitRequest {
+        entity: "p-ada".into(),
+        facts: vec!["f-2".into()],
+        into: c7::SplitInto {
+            entity: None,
+            name: Some("Ada".into()),
+            aliases: None,
+        },
+        asked_by: "owner".into(),
+        reason: None,
+    };
+    let split = g.garden_split(&order, NOW).unwrap();
+    let other = split.into.as_str();
+    let ids = ["p-ada", other];
+    assert_eq!(
+        standing(&g, &ids),
+        (
+            ids.map(String::from).to_vec(),
+            with_merged(&[("p-ada", &[]), (other, &[])])
+        )
+    );
+    assert_eq!(named(&g, &["Ada"]), ["ambiguous"]);
+
+    let undo = c7::SplitUndoRequest {
+        split_id: split.split_id,
+    };
+    g.garden_split_undo(&undo, NOW + 1).unwrap();
+    assert_eq!(
+        standing(&g, &ids),
+        (
+            vec!["p-ada".to_owned(); 2],
+            with_merged(&[("p-ada", &[other])])
+        )
+    );
+    assert_eq!(named(&g, &["Ada"]), ["p-ada"]);
+}
+
+#[test]
+fn asking_who_a_name_or_an_id_is_writes_nothing() {
+    let mut g = three();
+    merge(&mut g, "p-ada", "p-bob", NOW);
+    let stored = |g: &Garden| (g.store().revision().unwrap(), all_rows(g.store()));
+    let before = stored(&g);
+    let names = ["Ada", "Cy", "Nobody"];
+    let ids = ["p-ada", "p-cy", "p-nobody"];
+    let first = (named(&g, &names), standing(&g, &ids));
+    assert_eq!((named(&g, &names), standing(&g, &ids)), first);
+    assert_eq!(stored(&g), before);
+}
+
+#[test]
+fn a_call_takes_one_to_fifty_names_or_one_to_two_hundred_ids() {
+    let g = three();
+    let by_name = |n: usize| {
+        g.garden_people_named(&c7::PeopleNamedRequest {
+            names: vec!["Ada".into(); n],
+        })
+    };
+    let by_id = |n: usize| asked_now(&g, &vec!["p-ada"; n]);
+    for n in [0, MAX_NAMES + 1] {
+        let refused = by_name(n);
+        assert!(matches!(refused, Err(ApiError::Invalid(_))), "{refused:?}");
+    }
+    for n in [0, MAX_IDS + 1] {
+        let refused = by_id(n);
+        assert!(matches!(refused, Err(ApiError::Invalid(_))), "{refused:?}");
+    }
+    assert_eq!(by_name(MAX_NAMES).unwrap().answers.len(), MAX_NAMES);
+    let full = by_id(MAX_IDS).unwrap();
+    assert_eq!((full.answers.len(), full.people.len()), (MAX_IDS, 1));
+}
+
+#[test]
+fn names_are_cut_only_when_the_answer_would_pass_its_bytes() {
+    let long = "x".repeat(20 * 1024);
+    let people: Vec<(String, String)> = (0..MAX_NAMES)
+        .map(|i| (format!("p-{i:02}"), format!("Person {i:02} {long}")))
+        .collect();
+    let people: Vec<(&str, &str)> = people
+        .iter()
+        .map(|(id, name)| (id.as_str(), name.as_str()))
+        .collect();
+    let g = unresolved_garden(&people, &[]);
+    let (ids, names): (Vec<&str>, Vec<&str>) = people.iter().copied().unzip();
+    let lengths = |n: usize| {
+        let by_name: Vec<usize> = answers(&g, &names[..n])
+            .into_iter()
+            .map(|a| a.person.unwrap().name.chars().count())
+            .collect();
+        let now = asked_now(&g, &ids[..n]).unwrap();
+        assert!(serde_json::to_vec(&now).unwrap().len() <= MAX_PAGE_BYTES);
+        let by_id: Vec<usize> = now.people.iter().map(|p| p.name.chars().count()).collect();
+        (by_name, by_id)
+    };
+    let whole = names[0].chars().count();
+    assert_eq!(lengths(2), (vec![whole; 2], vec![whole; 2]));
+    assert_eq!(
+        lengths(MAX_NAMES),
+        (vec![240; MAX_NAMES], vec![240; MAX_NAMES])
+    );
+}
+
+/// The rows a chain of merges leaves are written at once: thousands of merges take too long.
+#[test]
+fn every_merged_id_is_answered_once_and_an_answer_of_too_many_is_refused() {
+    let mut store = Store::open_in_memory().unwrap();
+    let pad = "x".repeat(193);
+    let ids: Vec<String> = (0..2_700).map(|i| format!("m-{i:04}-{pad}")).collect();
+    store
+        .atomically(|s| -> Result<(), StoreError> {
+            for id in ids.iter().map(String::as_str).chain(["p-crowd"]) {
+                s.upsert_entity_unresolved(&entity(id, EntityKind::Person, "Crowd", &[]))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let mut g = lexical(store);
+    let point = |g: &mut Garden, like: &str| {
+        let sql = "UPDATE entities SET merged_into = 'p-crowd' WHERE id LIKE ?1";
+        g.store_mut().conn().execute(sql, [like]).unwrap();
+    };
+    let asked: Vec<&str> = ids[..MAX_IDS].iter().map(String::as_str).collect();
+
+    point(&mut g, "m-0%");
+    let (stand_for, people) = standing(&g, &asked);
+    assert_eq!(stand_for, ["p-crowd"; MAX_IDS]);
+    assert_eq!(people, [("p-crowd".to_owned(), ids[..1_000].to_vec())]);
+
+    point(&mut g, "m-%");
+    let refused = asked_now(&g, &["p-crowd"]);
+    assert!(matches!(refused, Err(ApiError::Invalid(_))), "{refused:?}");
 }

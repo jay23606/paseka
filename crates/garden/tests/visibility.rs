@@ -369,6 +369,8 @@ fn owner_only_methods() -> [(&'static str, Value); 30] {
         ),
         ("dated", json!({"from": "2026-12-11", "to": "2026-12-17"})),
         ("people", json!({})),
+        ("people_named", json!({"names": ["Bob"]})),
+        ("people_now", json!({"entities": ["p-bob"]})),
         ("person", json!({"entity": "p-bob"})),
         (
             "person_facts",

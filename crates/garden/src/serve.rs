@@ -703,10 +703,6 @@ enum Method {
     Resolve,
     Health,
     Dated,
-    People,
-    Person,
-    PersonFacts,
-    PersonImportant,
     SeedbedTake,
     SeedbedDone,
     Forget,
@@ -714,6 +710,7 @@ enum Method {
     ForgetDone,
     Reconcile(ReconcileMethod),
     Merge(MergeMethod),
+    People(PeopleMethod),
     Summary(SummaryMethod),
     Places(PlacesMethod),
 }
@@ -736,6 +733,17 @@ enum MergeMethod {
     Undo,
     Split,
     SplitUndo,
+}
+
+/// A C7 method of the people of the garden (ADR-0178 section 10, ADR-0199).
+#[derive(Clone, Copy, Debug)]
+enum PeopleMethod {
+    Page,
+    Named,
+    Now,
+    Card,
+    Facts,
+    Important,
 }
 
 /// A C7 method of the summaries of people (ADR-0199).
@@ -764,10 +772,12 @@ impl Method {
             "resolve" => Self::Resolve,
             "health" => Self::Health,
             "dated" => Self::Dated,
-            "people" => Self::People,
-            "person" => Self::Person,
-            "person_facts" => Self::PersonFacts,
-            "person_important" => Self::PersonImportant,
+            "people" => Self::People(PeopleMethod::Page),
+            "people_named" => Self::People(PeopleMethod::Named),
+            "people_now" => Self::People(PeopleMethod::Now),
+            "person" => Self::People(PeopleMethod::Card),
+            "person_facts" => Self::People(PeopleMethod::Facts),
+            "person_important" => Self::People(PeopleMethod::Important),
             "seedbed_take" => Self::SeedbedTake,
             "seedbed_done" => Self::SeedbedDone,
             "forget" => Self::Forget,
@@ -958,31 +968,12 @@ impl<C: Clock> Server<C> {
             }
             Method::Reconcile(m) => return self.reconcile(m, body, now),
             Method::Merge(m) => return self.merge(m, body, now),
+            Method::People(m) => people(g, m, body, now)?,
             Method::Summary(m) => summaries(g, m, body, now)?,
             Method::Places(m) => places(g, m, body, now)?,
             Method::Dated => {
                 let req: c7::DatedRequest = serde_json::from_slice(body).map_err(invalid)?;
                 serde_json::to_vec(&g.garden_dated(&req, now).map_err(|e| failure(&e))?)
-            }
-            Method::People => {
-                let req: c7::PeopleRequest = serde_json::from_slice(body).map_err(invalid)?;
-                serde_json::to_vec(&g.garden_people(&req, now).map_err(|e| failure(&e))?)
-            }
-            Method::Person => {
-                let req: c7::PersonRequest = serde_json::from_slice(body).map_err(invalid)?;
-                serde_json::to_vec(&g.garden_person(&req, now).map_err(|e| failure(&e))?)
-            }
-            Method::PersonFacts => {
-                let req: c7::PersonFactsRequest = serde_json::from_slice(body).map_err(invalid)?;
-                serde_json::to_vec(&g.garden_person_facts(&req, now).map_err(|e| failure(&e))?)
-            }
-            Method::PersonImportant => {
-                let req: c7::PersonImportantRequest =
-                    serde_json::from_slice(body).map_err(invalid)?;
-                let answer = g
-                    .garden_person_important(&req, now)
-                    .map_err(|e| failure(&e))?;
-                serde_json::to_vec(&answer)
             }
             Method::Health => {
                 let c7::HealthRequest {} = serde_json::from_slice(body).map_err(invalid)?;
@@ -1297,6 +1288,45 @@ fn content_length<'a>(lines: impl Iterator<Item = &'a str>) -> Result<usize, Ref
 
 fn bad(message: &'static str) -> Refused {
     Refused::Answer(ErrorCode::InvalidRequest, message)
+}
+
+/// Runs `method` of the people on `g` at `now`; `Err` is a C7 `Error` reply.
+fn people(
+    g: &mut Garden,
+    method: PeopleMethod,
+    body: &[u8],
+    now: UnixTime,
+) -> Result<serde_json::Result<Vec<u8>>, Reply> {
+    let invalid = |_| error(ErrorCode::InvalidRequest, "body is not the method input");
+    Ok(match method {
+        PeopleMethod::Page => {
+            let req: c7::PeopleRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_people(&req, now).map_err(|e| failure(&e))?)
+        }
+        PeopleMethod::Named => {
+            let req: c7::PeopleNamedRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_people_named(&req).map_err(|e| failure(&e))?)
+        }
+        PeopleMethod::Now => {
+            let req: c7::PeopleNowRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_people_now(&req).map_err(|e| failure(&e))?)
+        }
+        PeopleMethod::Card => {
+            let req: c7::PersonRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_person(&req, now).map_err(|e| failure(&e))?)
+        }
+        PeopleMethod::Facts => {
+            let req: c7::PersonFactsRequest = serde_json::from_slice(body).map_err(invalid)?;
+            serde_json::to_vec(&g.garden_person_facts(&req, now).map_err(|e| failure(&e))?)
+        }
+        PeopleMethod::Important => {
+            let req: c7::PersonImportantRequest = serde_json::from_slice(body).map_err(invalid)?;
+            let answer = g
+                .garden_person_important(&req, now)
+                .map_err(|e| failure(&e))?;
+            serde_json::to_vec(&answer)
+        }
+    })
 }
 
 /// Runs `method` of the summaries of people on `g` at `now`; `Err` is a C7 `Error` reply.
