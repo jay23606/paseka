@@ -3,6 +3,9 @@
 
 use serde_json::{Value, json};
 
+/// The topic of who the person is: name, birth, home, work and family.
+const MAIN: &str = "main";
+
 /// The topic of an attribute that neither table knows.
 const OTHER: &str = "other";
 
@@ -19,15 +22,15 @@ const DOMAINS: [(&str, &str); 20] = [
     ("travel", "tastes"),
     ("documents", "documents"),
     ("finance", "money"),
-    ("housing", "main"),
+    ("housing", MAIN),
     ("transport", OTHER),
-    ("work", "main"),
-    ("family", "main"),
-    ("friends", "main"),
+    ("work", MAIN),
+    ("family", MAIN),
+    ("friends", MAIN),
     ("sports", "tastes"),
     ("shopping", "tastes"),
-    ("pets", "main"),
-    ("education", "main"),
+    ("pets", MAIN),
+    ("education", MAIN),
 ];
 
 /// The words of each topic; the first topic with a word of the name wins, so `doctor_name` is
@@ -112,7 +115,7 @@ const WORDS: [(&str, &[&str]); 5] = [
         ],
     ),
     (
-        "main",
+        MAIN,
         &[
             "name",
             "surname",

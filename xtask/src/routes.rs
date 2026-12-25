@@ -13,11 +13,18 @@ const CONFIGS: [&str; 2] = ["deploy/paseka.toml.in", "docs/paseka.example.toml"]
 const GENERATED: &str = "crates/contracts/src/generated/";
 
 /// Product code whose literal equals an alias but names no route: (file, line text, why).
-const NOT_ROUTES: &[(&str, &str, &str)] = &[(
-    "crates/engine/src/tools/session_search.rs",
-    r#"json_str(if full { "full" } else { "compact" })"#,
-    "the detail level of a search result",
-)];
+const NOT_ROUTES: &[(&str, &str, &str)] = &[
+    (
+        "crates/engine/src/tools/session_search.rs",
+        r#"json_str(if full { "full" } else { "compact" })"#,
+        "the detail level of a search result",
+    ),
+    (
+        "crates/api/src/topics.rs",
+        r#"const MAIN: &str = "main";"#,
+        "a topic of a person's attributes",
+    ),
+];
 
 pub fn run(root: &Path) -> Res {
     let gateway = gateway_aliases(&util::read(&root.join(GATEWAY)).map_err(|e| vec![e])?)
