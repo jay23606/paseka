@@ -1894,6 +1894,49 @@ fn write_file_keeps_crlf_line_endings_and_the_byte_order_mark_of_the_file_it_rep
     }
 }
 
+/// The output of `call` on a thread of its own, or none when it does not end within `limit`; a
+/// call that hangs then ends with the test's process.
+fn within(limit: Duration, call: impl FnOnce() -> Output + Send + 'static) -> Option<Output> {
+    let (send, receive) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = send.send(call());
+    });
+    receive.recv_timeout(limit).ok()
+}
+
+#[test]
+fn file_tools_refuse_a_named_pipe_instead_of_waiting_on_it() {
+    let dir = Scratch::new();
+    let status = std::process::Command::new("mkfifo")
+        .arg(dir.path("pipe"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    for (tool, value) in [
+        ("write_file", json!({"path": "pipe", "content": "x"})),
+        (
+            "patch",
+            json!({"path": "pipe", "old_string": "x", "new_string": "y"}),
+        ),
+        (
+            "patch",
+            json!({"mode": "patch", "patch": "*** Add File: pipe\n+x\n"}),
+        ),
+        ("search_files", json!({"pattern": "x", "path": "pipe"})),
+    ] {
+        let root = dir.0.clone();
+        let named = format!("{tool} {value}");
+        let out = within(Duration::from_secs(10), move || run(&root, tool, value))
+            .unwrap_or_else(|| panic!("{named} hangs"));
+        assert!(out.is_error, "{named}: {out:?}");
+        assert!(
+            out.content
+                .contains("not a regular file (directory, FIFO, socket, or device)"),
+            "{named}: {out:?}"
+        );
+    }
+}
+
 /// A `patch` call in V4A mode.
 fn v4a(dir: &Scratch, patch: &str) -> Output {
     run(&dir.0, "patch", json!({"mode": "patch", "patch": patch}))

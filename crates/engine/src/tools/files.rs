@@ -11,7 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use paseka_contracts::generated::c4g;
 use serde_json::{Map, Value, json};
 
-use super::read::DEDUP_STATUS_MESSAGE;
+use super::read::{DEDUP_STATUS_MESSAGE, check_regular};
 use super::repr::repr;
 use super::tracker::Shared;
 use super::{
@@ -371,6 +371,7 @@ fn patch_replace(
     new: &str,
     replace_all: bool,
 ) -> Result<Patched, String> {
+    check_regular(resolved, shown)?;
     let raw = fs::read(resolved)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -471,6 +472,7 @@ pub(super) fn write(
     let absolute = fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .map_err(|e| format!("Failed to write file: {e}"))?;
+    check_regular(&absolute, &absolute.display().to_string())?;
     let ending = match pre_content.filter(|pre| !pre.is_empty()) {
         Some(pre) => line_ending(pre),
         None => head(&absolute, 4096).and_then(|h| line_ending(&String::from_utf8_lossy(&h))),

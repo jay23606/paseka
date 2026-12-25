@@ -678,6 +678,15 @@ fn read_utf16(
     })
 }
 
+/// Refuses a `path` that exists but is not a regular file, shown as `shown`: opening a FIFO no
+/// process holds open at its other end never returns. A missing file passes.
+pub(super) fn check_regular(path: &Path, shown: &str) -> Result<(), String> {
+    match fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => Err(not_regular(shown)),
+        _ => Ok(()),
+    }
+}
+
 /// The refusal of a path that exists but is not a regular file.
 pub(super) fn not_regular(shown: &str) -> String {
     format!(

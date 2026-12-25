@@ -15,6 +15,7 @@ use regex_lite::Regex;
 use serde_json::{Map, Value, json};
 
 use super::glob::Pattern;
+use super::read::not_regular;
 use super::redact::{Flags, Redactor};
 use super::safety::read_block_error;
 use super::tracker::{Call, Shared};
@@ -215,7 +216,9 @@ impl<'a> Request<'a> {
         let Ok(meta) = fs::metadata(&root) else {
             return failure(&not_found(ctx.cwd, &shown), warning);
         };
-        let found = if self.files {
+        let found = if !self.files && !meta.is_dir() && !meta.is_file() {
+            Err(format!("Search failed: {}", not_regular(&shown)))
+        } else if self.files {
             self.find(&root, &shown, meta.is_dir(), ctx.interrupt)
         } else {
             self.grep(&root, &shown, meta.is_dir(), ctx.interrupt)
