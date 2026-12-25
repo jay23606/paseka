@@ -1198,7 +1198,10 @@ class Dispatcher:
         passed = code == 0
         attempt = c['recheck_attempts'] + 1
         gate_round = c['round'] + attempt
-        next_due = c['recheck_due'] + c['recheck_every']
+        # A check that is late, after a dispatcher's outage for example, stands for all it missed: the next one waits a
+        # whole interval from now, or the missed ones would run back to back and use up recheck_max.
+        base = max(c['recheck_due'], self.clock())
+        next_due = base + c['recheck_every']
         with store.tx(self.conn):
             cur = self.conn.execute('SELECT * FROM cards WHERE id=?', (c['id'],)).fetchone()
             if (cur['state'] != 'done' or cur['version'] != c['version'] or cur['recheck_due'] != c['recheck_due']
@@ -1206,7 +1209,7 @@ class Dispatcher:
                     or cur['recheck_max'] is not None and cur['recheck_attempts'] >= cur['recheck_max']):
                 return 0
             if code == UNKNOWN_EXIT and self.gate_unknown(cur, out, {'recheck_attempt': attempt}, 'done', 'recheck_due',
-                                                         c['recheck_due']):
+                                                         base):
                 return 1
             self.conn.execute('INSERT OR REPLACE INTO gates(card_id,round,command,exit_code,passed,output,at,duration_s) VALUES(?,?,?,?,?,?,?,?)',
                               (c['id'], gate_round, c['acceptance'], code, int(passed), out, self.clock(),
@@ -1814,6 +1817,9 @@ class Dispatcher:
             run = self.conn.execute("SELECT report FROM runs WHERE card_id=? AND role='worker' ORDER BY id DESC LIMIT 1", (c['id'],)).fetchone()
             result = run['report'] if state == 'done' and run is not None else reason
         fields = {'finished_at': now, 'result': result, **fields}
+        if state == 'done' and c['state'] != 'done' and c['recheck_due'] is not None:
+            due = now + c['recheck_every']  # the watch starts when the card is done, not when it was created
+            fields.setdefault('recheck_due', due if c['recheck_until'] is None or due < c['recheck_until'] else None)
         if state == 'blocked':
             fields['block_reason'] = reason
         if not store.cas_card(self.conn, c, state, **fields):
