@@ -60,6 +60,7 @@ Where to look, in `plugins.state` (`~/.local/state/paseka/plugins` by default):
 | `skills-curator.report` | the report of the last pass: each stale, archived, joined and broken skill |
 | `skills-curator.jsonl` | one line per pass: the skills per layer, the uses of the last 30 days (in total and per own skill), and how many were stale, archived, joined and broken |
 | `skills-curator.state` | the curator's first night and the last day it ran |
+| `skills-curator.restored` | the skills in the archive after the last pass, and when it saw a skill moved back from there |
 
 To see what a pass would do now, without changing anything:
 
@@ -69,7 +70,9 @@ paseka-plugins skills-curate --dry-run
 
 Without `--dry-run` it runs a pass now. To restore an archived skill, move its directory back
 to the place its note's `from` names (for example `mv .archive/notes-1767225600 notes` in the
-skills directory) and remove the `.curator.json` note from it. The usage log keeps only its
+skills directory) and remove the `.curator.json` note from it. The next pass sees it is back, and
+its 90 days start again from there. A restored duplicate moves to the archive again while the
+other copy is there. The usage log keeps only its
 last 90 days.
 
 ## Skills the assistant writes
