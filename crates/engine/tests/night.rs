@@ -2567,6 +2567,28 @@ fn foreign_minor_retold_and_code_facts_never_reach_the_garden() {
     }
 }
 
+/// The month file of a chat export is saved years after its messages: a fact is observed when its
+/// line was written, and the prompt shows no other date.
+#[test]
+fn a_fact_of_a_chat_export_is_dated_by_its_line_and_never_by_the_file() {
+    let month =
+        r#"{"id":1,"d":"2023-02-11T09:30:00","from":"Ada","me":false,"t":"I moved to Town 3"}"#;
+    let id = "chats/7/2023-02.jsonl";
+    let unpacked = 1_792_497_600.0;
+    let file = of_kind("application/x-ndjson", 1, id, None, unpacked, month);
+    let answer = json!({"summary": "A chat.", "candidates": [
+        ada("Ada Example lives in Town 3.", Some(1))]});
+    let rig = Rig::new(vec![turn(&answer.to_string(), 500, 80)], vec![file]);
+    let mut settings = rig.settings();
+    settings.sources = vec!["*".to_owned()];
+    let (stop, _, _) = rig.run(&settings, &[Stage::History], None);
+    assert_eq!(stop, Stop::Done);
+    let observed = rig.state.lock().unwrap().proposed[0].observed_at;
+    assert_eq!(observed, Some(1_676_107_800.0));
+    let prompts = prompts(&rig).concat();
+    assert!(!prompts.contains("2026-10-20"), "{prompts}");
+}
+
 /// A person gets a card in the garden at once when a fact marks them close to the owner, else
 /// only once `person_min_facts` facts about them gathered, counted again at the end of the
 /// night; until then their facts wait in the ledger, a repeat in the same words once. An old
