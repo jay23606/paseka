@@ -8,6 +8,7 @@
 #![allow(missing_docs, clippy::unwrap_used)]
 
 mod fake_gateway;
+mod zone_files;
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -21,6 +22,7 @@ use paseka_engine::config::Config;
 use paseka_engine::prompt::core::{BACKGROUND_WORK, Core, Kind, Offered};
 use paseka_engine::prompt::{self, Brain, CONTEXT_FILE_MAX_CHARS, Error, Host};
 use paseka_engine::skills::Skills;
+use zone_files::central_european_zone;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prompt");
 const SKILLS_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/skills");
@@ -34,39 +36,6 @@ const ALL: Offered = Offered {
     hive: true,
     skills: true,
 };
-
-/// A `TZif` file of zone `name` under `dir` without transitions: one local time type of
-/// `offset` and `abbrev`, then the POSIX rule `footer`.
-fn zone_file(dir: &Path, name: &str, offset: i32, abbrev: &str, footer: &str) {
-    let header = |out: &mut Vec<u8>| {
-        out.extend_from_slice(b"TZif2");
-        out.extend_from_slice(&[0; 15]);
-        let chars = u32::try_from(abbrev.len() + 1).unwrap();
-        for count in [0u32, 0, 0, 0, 1, chars] {
-            out.extend_from_slice(&count.to_be_bytes());
-        }
-    };
-    let data = |out: &mut Vec<u8>| {
-        out.extend_from_slice(&offset.to_be_bytes());
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(abbrev.as_bytes());
-        out.push(0);
-    };
-    let mut bytes = Vec::new();
-    header(&mut bytes);
-    data(&mut bytes);
-    header(&mut bytes);
-    data(&mut bytes);
-    bytes.extend_from_slice(format!("\n{footer}\n").as_bytes());
-    let path = dir.join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, bytes).unwrap();
-}
-
-/// UTC+1, UTC+2 from the last Sunday of March to the last of October.
-fn central_european_zone(dir: &Path, name: &str) {
-    zone_file(dir, name, 3600, "CET", "CET-1CEST,M3.5.0,M10.5.0/3");
-}
 
 /// The fixture brain, skills and repository copied into a scratch root with a git repository
 /// at `repo`, the skill `pruning` disabled, the skills index off, every optional tool offered, the

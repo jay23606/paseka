@@ -214,10 +214,17 @@ pub fn window(zone: &Zone, day_start: i64, day: &str) -> Option<(i64, i64)> {
     ))
 }
 
-/// The Unix time whose wall time in `zone` is `local` seconds since the epoch.
-fn utc_of(zone: &Zone, local: i64) -> i64 {
-    let guess = local - zone.offset_at(local);
-    local - zone.offset_at(guess)
+/// The first Unix time whose wall time in `zone` is `local` seconds since the epoch; the change
+/// of the clock itself when it skips that wall time.
+pub(crate) fn utc_of(zone: &Zone, local: i64) -> i64 {
+    let before = local - zone.offset_at(local - 86_400);
+    let after = local - zone.offset_at(local + 86_400);
+    let first = before.min(after);
+    if first + zone.offset_at(first) == local {
+        first
+    } else {
+        before.max(after)
+    }
 }
 
 /// `HH:MM` of Unix time `t` in `zone`.
@@ -655,7 +662,8 @@ fn is_clock(text: &str) -> bool {
         && b[3] <= b'5'
 }
 
-fn cut(text: &str, max: usize) -> String {
+/// The first `max` characters of `text`.
+pub(crate) fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 

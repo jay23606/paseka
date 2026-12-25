@@ -44,7 +44,8 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - Synchronous: no async runtime, no background threads or timers when idle, except a lane's idle
   compaction in `serve` (ADR-0025 section 4), whose thread waits only after a turn left its
   session at the compaction threshold and ends with that compaction or the next turn's start,
-  and the one `day-summary` thread of a day summary being written (ADR-0188), which ends with it.
+  the one `day-summary` thread of a day summary being written (ADR-0188), which ends with it, and
+  a `day-meetings` thread per C6 `day_meetings` request (ADR-0194), which ends with its answer.
 - `paseka-engine` is held to the daemon budgets of ADR-0010; a new dependency needs its own ADR.
 - The mail and calendar tools (`src/tools/connectors.rs`, ADR-0194) are an owner-designed
   addition, not a port, registered for a turn when `connectors.run_dir` is set and
@@ -57,6 +58,14 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `Origin::TopLevelOwner` and refuses it on any other turn before it connects. Tests:
   `tests/connectors.rs` and the replayed eval
   `tests/mail_eval.rs` on the fake socket `tests/fake_assistant/` (`mod fake_assistant;`).
+- The day's meetings (`src/day_meetings.rs`, ADR-0194 section 3) are an owner-designed addition, not
+  a port: C6 `day_meetings` takes a `date` and answers `not_connected`, `connected` with the meetings
+  of that date in `engine.timezone`, or `failed` with a reason in fixed words. Any caller of the C6
+  socket may ask; only the engine connects to `assistant.sock`, with one `calendar_events` call
+  whose window, limit and turn `0:0` it sets itself: never pass an argument of the caller on. It is
+  no turn: no journal entry, no model call. Of an event only the title, the place, the times and the
+  sides it crosses leave the engine, and neither the reason nor the log line quotes one. Tests:
+  `tests/day_meetings.rs` on `tests/fake_assistant/`.
 - The owner's stash (`src/tools/stash.rs`, ADR-0128) is an owner-designed addition, not a
   port: `secrets_list` lists names and comments, never values; `Registry::execute` and
   `Registry::detach` resolve `{{secret:NAME}}` in `terminal` (into `${PASEKA_SECRET_<i>}` and the
