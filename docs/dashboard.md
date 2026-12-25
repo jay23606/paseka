@@ -138,10 +138,12 @@ person, which lead to Goals. Below, folded and counted, are:
 
 Your own tile stands among the others and says that it is you. It opens the same page as the section
 Me: your card, where what is known now is grouped as main, documents, health, money, tastes and other,
-a group without values left out. It has no goals, since they are all yours. When the garden has no entry
+a group without values left out. Rules of the assistant's own work, such as where it keeps coding tasks,
+are not shown there; they stay in the garden, and the assistant finds them by search. It has no goals, since they are all yours. When the garden has no entry
 about you, the page says so.
 
-A source is a link only when it is an `https://` address. The card changes no fact. What is missing
+A source is a link only when it is an `https://` address; any other is said in words: a record of the
+archive, a chat, a message, a note. The card changes no fact. What is missing
 (a summary, facts, goals) is said in words, and so is a list the server cut. When the garden is off or
 cannot be read, the page or the part of the card that needs it says why, with a button to try again when
 that can help.

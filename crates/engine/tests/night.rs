@@ -2691,6 +2691,67 @@ fn stage_a_ends_an_old_changing_state_of_the_owner_two_years_after_the_record() 
     );
 }
 
+/// A rule of the assistant's work the model still puts on the owner goes to the assistant's own
+/// entity without its attribute; a rule of the owner's life stays theirs. Both prompts say so.
+#[test]
+fn a_rule_of_the_assistants_work_is_no_attribute_of_the_owner() {
+    let rule = of_owner("code_tasks_policy", "Coding tasks are kept on the board.");
+    let own = of_owner(
+        "morning_no_chats_rule",
+        "The owner opens no chats before nine.",
+    );
+    let told = "says nothing of the owner as a person";
+    let want = [
+        ("Assistant", c7::EntityKind::Item, None),
+        (
+            "owner",
+            c7::EntityKind::Person,
+            Some("morning_no_chats_rule"),
+        ),
+    ];
+    let check = |sent: &[c7::ProposeRequest], gateway: &FakeGateway| {
+        let sent: Vec<_> = sent
+            .iter()
+            .map(|p| {
+                (
+                    p.entity.as_deref().unwrap(),
+                    p.kind.unwrap(),
+                    p.attribute.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(sent, want);
+        assert!(turn_texts(&gateway.requests()[0]).0.contains(told));
+    };
+
+    let answer = json!({"records": [{"ref": "seed:1", "candidates": [rule, own]}]});
+    let rig = Rig::new(vec![turn(&answer.to_string(), 500, 100)], Vec::new());
+    seed(
+        &rig.state,
+        "Coding tasks go to the board; no chats before nine.",
+        "c8:1",
+    );
+    rig.run(&rig.settings(), &[Stage::Seedbed], None);
+    let sent = rig.state.lock().unwrap().seeds[0].done.clone().unwrap();
+    check(&sent, &rig.gateway);
+
+    let candidates: Vec<Value> = [rule, own]
+        .into_iter()
+        .map(|mut c| {
+            c["message"] = 1.into();
+            c
+        })
+        .collect();
+    let answer = json!({"summary": "Two rules.", "candidates": candidates}).to_string();
+    let entries = vec![
+        entry(1, "s-1", "system", 0.0, "session row"),
+        entry(2, "s-1/m-1", "user", 1_700_000_001.0, "Two rules."),
+    ];
+    let rig = Rig::new(vec![turn(&answer, 500, 100)], entries);
+    rig.run(&rig.settings(), &[Stage::History], None);
+    check(&rig.state.lock().unwrap().proposed, &rig.gateway);
+}
+
 /// The Unix time `days` before now.
 fn ago(days: u32) -> u32 {
     u32::try_from(unix_now()).unwrap() - days * 86_400
