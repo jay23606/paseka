@@ -178,6 +178,12 @@ window.PasekaCalendar = (function () {
     return day < today ? h('a' + (cls || ''), { href: '#/day/' + day, title: t('cal_day_open') }, inner) : h('span' + (cls || ''), null, inner);
   }
 
+  // The content of a row's cell: a plugin's row opens its tab on that day, today too; any other row the day's summary.
+  function cellLink(row, day, today, inner) {
+    if (!row.plugin || day > today) return dayLink(day, today, inner);
+    return h('a', { href: pluginHref(row.plugin, day), title: t('cal_cell_open', { p: row.title || row.plugin }) }, inner);
+  }
+
   // The totals of a row: the plugin's sum and average of the finished days, and how many of them met the goal.
   function totals(row) {
     const total = row.total;
@@ -208,8 +214,8 @@ window.PasekaCalendar = (function () {
         const judged = cell && (cell.state === 'met' || cell.state === 'missed') && day < today;
         const cls = '.cal-c.' + tone(cell, day, today) + (isMark(row) && text && !judged ? '.cal-mark' : '');
         const lines = cell && Array.isArray(cell.lines) ? cell.lines.join(' · ') : '';
-        const inner = text || (day < today && !row.place ? '·' : '');
-        return h('td' + cls, { title: lines || null }, inner ? dayLink(day, today, inner) : null);
+        const inner = text || ((row.plugin ? day <= today : day < today && !row.place) ? '·' : '');
+        return h('td' + cls, { title: lines || null }, inner ? cellLink(row, day, today, inner) : null);
       });
       const name = h('th.cal-ln', { scope: 'row', title: row.title || null }, row.label, row.unit ? h('small', { text: ' ' + row.unit }) : null);
       return h('tr.cal-row.cal-row-' + row.id + (row.place ? '.is-place' : ''), null, name, cells, totals(row));

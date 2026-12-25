@@ -150,7 +150,9 @@ The calendar shows those layers (food, sport and steps, sleep, weight, finances,
 important days) as a week matrix, green for met, amber for missed, grey for no data, with the total
 and the average without today on the right, or as a month of coloured dots; a filter hides a layer,
 the arrows and "Today" move. The week is the last 7 days by default; Settings → General → "Calendar
-week" switches it to a week from Monday or from Sunday (kept in this browser). A past day opens its
+week" switches it to a week from Monday or from Sunday (kept in this browser). In the week a cell of a
+plugin's row, today's too, opens that plugin on its day. A past date on top of the week, a past cell of
+a row without a plugin (goals, important days) and a past day of the month open the day's
 page: each layer's record of the day, except the important days, with a link into its plugin on that
 day. The layer of goals and deadlines holds your goals on their due days and your next steps on the
 day they remind you, at most three lines a day, the third "+N more" when there are more; a day is
