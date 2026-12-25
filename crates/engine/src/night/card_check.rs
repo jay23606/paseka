@@ -208,8 +208,16 @@ fn finding<'a>(item: &Map<String, Value>, shown: &Shown<'a>) -> Option<Found<'a>
         Some(_) | None if relation == CardRelation::OtherPerson => None,
         other => Some(shown.at(other?)?),
     };
+    let fact = shown.at(item.get("fact")?)?;
+    // The value of an attribute is what a card shows: it never yields to a fact without one.
+    if relation == CardRelation::Duplicate
+        && fact.attribute.is_some()
+        && other.is_none_or(|o| o.attribute.is_none())
+    {
+        return None;
+    }
     Some(Found {
-        fact: shown.at(item.get("fact")?)?,
+        fact,
         other,
         relation,
         note: note(item.get("note"))?,
@@ -355,6 +363,26 @@ mod tests {
         serde_json::from_value(json!({"entity": "p-ada", "name": "Ada", "aliases": [],
             "owner": true, "important": false, "facts": facts, "left": 0}))
         .unwrap()
+    }
+
+    #[test]
+    fn an_attribute_never_yields_to_a_duplicate_without_one() {
+        let mut home = fact("f1", false);
+        home["attribute"] = json!("home_city");
+        let card = card(&[home, fact("f2", false)]);
+        let shown = Shown::new("2026-01-02", &card, 1_000).unwrap();
+        let kept = |fact: &str, other: &str| {
+            let answer = json!({"findings": [{"fact": fact, "other": other,
+                "relation": "duplicate", "note": "the same"}]});
+            parse(&answer.to_string(), &shown).unwrap().len()
+        };
+        let home = shown.facts.iter().position(|f| f.attribute.is_some());
+        let (home, plain) = if home == Some(0) {
+            ("n0", "n1")
+        } else {
+            ("n1", "n0")
+        };
+        assert_eq!((kept(home, plain), kept(plain, home)), (0, 1));
     }
 
     /// The owner's own word is marked, and a start after the day a fact was said is left out.

@@ -9,6 +9,7 @@ Give each finding one verdict:
 - unsure: neither the lines nor the facts settle it. Never confirm by a guess.
 
 A fact is itself a record of what its source said on the day in "said". When a source could not be read, judge by the texts and the dates; what the owner stated needs no other proof. A later statement of the same thing (where one lives or works, a goal, a price, a plan that has happened since) replaces the earlier one. The owner is asked about every unsure finding, so keep unsure for two different answers that only the owner can choose between, never to have something obvious approved. The state of a task, a file, a document, a bot or a website is not worth a question: name the later statement, or refute the finding.
+A fact is over only as a whole. When the one that would be over also tells something that still holds and that the other does not tell, such as a document's number or how two people know each other, the finding is refuted.
 
 Answer with one JSON object and nothing else. Name every finding exactly once, by its id, using no other keys. A note says in one line, at most 200 characters, in the language of the facts, what the owner would need to know to decide. Never write a secret value.
 {"verdicts":[{"id":"v0","verdict":"confirmed","note":"wrote in May 2025 that the flat in Riga is given up"},{"id":"v1","verdict":"unsure","note":"it is not clear whose birthday is meant"}]}
