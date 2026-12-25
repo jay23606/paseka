@@ -533,7 +533,11 @@ pub(crate) fn apply_pair(
     if open.is_some() {
         return Ok(nothing(open));
     }
-    let did = Applied::default().apply(edge, fact, candidate, v, now)?;
+    let mut applied = Applied {
+        sourced: true,
+        ..Applied::default()
+    };
+    let did = applied.apply(edge, fact, candidate, v, now)?;
     let linked = c7::ReconcileVerdict {
         note: Some(LINKED.to_owned()),
         ..v.clone()
@@ -562,6 +566,8 @@ struct Applied {
     disputed: bool,
     superseded: bool,
     merged: bool,
+    /// Whether the verdicts were checked against the sources, so [`said_later`] decides too.
+    sourced: bool,
 }
 
 impl Applied {
@@ -611,7 +617,7 @@ impl Applied {
                 Did::of(c7::ReconcileApplied::NotApplied, None)
             }
             c7::ReconcileRelation::Supersedes => {
-                if supersedes(fact, &hint) {
+                if supersedes(fact, &hint) || (self.sourced && said_later(fact, &hint)) {
                     edge.retract(&hint_id, id, true, now)?;
                     self.superseded = true;
                     Did::of(c7::ReconcileApplied::Superseded, None)
@@ -643,6 +649,15 @@ fn supersedes(new: &Fact, old: &Fact) -> bool {
         || (source_rank(new.provenance.kind) >= source_rank(SourceKind::Raw)
             && new.valid_from > old.valid_from
             && old.valid_to.is_none())
+}
+
+/// Whether `new` may supersede `old` by its date alone, once the check of a card has read what the
+/// sources of both say (ADR-0202 section 3): it was observed later and holds from no earlier, and
+/// `old` is not the owner's own word, which only their later word replaces.
+fn said_later(new: &Fact, old: &Fact) -> bool {
+    source_rank(old.provenance.kind) < source_rank(SourceKind::Owner)
+        && new.provenance.observed_at > old.provenance.observed_at
+        && new.valid_from >= old.valid_from
 }
 
 /// The rank order of facts (ADR-0046 section 2): whether `new` wins over `old` by the higher

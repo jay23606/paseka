@@ -7,7 +7,7 @@
 mod support;
 
 use paseka_garden::api::{ApiError, Garden};
-use paseka_garden::model::Fact;
+use paseka_garden::model::{Fact, SourceKind};
 use paseka_garden::people::set_important;
 use paseka_garden::store::OWNER;
 use paseka_garden::wire::c7;
@@ -402,4 +402,48 @@ fn a_person_with_many_facts_is_close_without_a_mark() {
     let asked = g.garden_card_question().unwrap();
     assert_eq!(asked.open, 1);
     assert_eq!(asked.question.unwrap().entity, "p-mia");
+}
+
+/// Once the sources were read, a later word replaces an earlier one of a better ranked source, but
+/// not what the owner stated.
+#[test]
+fn a_later_fact_of_a_lesser_source_replaces_all_but_the_owners_word() {
+    let mut store = people_store(&[]);
+    store.keep_owner("Ada Example", &[]).unwrap();
+    let of = |kind, mut f: Fact| {
+        f.provenance.kind = kind;
+        f
+    };
+    let goal = |id, text, at| said(id, OWNER, text, at);
+    store
+        .insert_facts(&[
+            of(SourceKind::Raw, goal("f-raw", "Ada eats 2000 kcal.", T0)),
+            of(SourceKind::Owner, goal("f-word", "Ada walks 9 km.", T0)),
+            of(
+                SourceKind::Agent,
+                goal("f-new", "Ada eats 1900 kcal.", T0 + DAY),
+            ),
+            of(
+                SourceKind::Agent,
+                goal("f-walk", "Ada walks 5 km.", T0 + DAY),
+            ),
+        ])
+        .unwrap();
+    let mut g = lexical(store);
+    let supersedes = |a, b| found(a, Some(b), c7::CardRelation::Supersedes);
+    let outcomes = hand(
+        &mut g,
+        OWNER,
+        &[],
+        vec![supersedes("f-new", "f-raw"), supersedes("f-walk", "f-word")],
+    );
+    let applied: Vec<_> = outcomes.iter().map(|o| o.applied).collect();
+    assert_eq!(
+        applied,
+        [
+            c7::ReconcileApplied::Superseded,
+            c7::ReconcileApplied::Contradiction
+        ]
+    );
+    assert!(!current(g.store(), "f-raw") && current(g.store(), "f-word"));
 }

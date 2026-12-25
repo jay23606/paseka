@@ -11,7 +11,6 @@ use super::{Estimate, Extracted, Fail, Night, Repeat, Spender, Stage, Stop, queu
 use crate::night::MAX_CARD_PROMPT_TOKENS;
 use crate::night::card_check::{
     self, CARD_PROMPT_VERSION, CARD_SYSTEM, Evidence, Found, Shown, VERIFY_BATCH, VERIFY_SYSTEM,
-    Verdict,
 };
 use crate::night::client::{Archive, Garden};
 use crate::night::judge::{cut, date};
@@ -257,11 +256,7 @@ impl Night<'_> {
                     None => Vec::new(),
                 },
             };
-            if evidence.is_empty() {
-                stand.extend(card_check::settled(claim, Verdict::Unsure, None));
-            } else {
-                asked.push((claim, evidence));
-            }
+            asked.push((claim, evidence));
         }
         for batch in asked.chunks(VERIFY_BATCH) {
             let prompt = card_check::render_verify(card, batch);

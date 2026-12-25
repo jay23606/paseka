@@ -33,16 +33,20 @@ check that looks at the fields of a card and sees that they contradict each othe
    `contradiction` or `other_person`. Address, city and country are one residence, so a city and
    the country it is in agree. Every finding but a duplicate is then checked by a second call
    against the lines of the sources both facts came from, read from the archive around the time each
-   was said: `confirmed` keeps the finding, `unsure` turns it into a contradiction the owner is
+   was said: `confirmed` keeps the finding, `first` or `second` names the fact that holds, which
+   supersedes the other, `unsure` turns it into a contradiction the owner is
    asked about, `refuted` drops it. A finding neither of whose
-   sources can be read is `unsure`. The order is
+   sources can be read is judged by the texts and the dates of its facts; `unsure` is kept for what
+   only the owner can tell. The order is
    the owner first, then one window per person in turn. The route is the night's; the money is
    a tenth of the run's budget (`CARD_SHARE`) beside stages a and c; without them stages g and h
    halve it, or the one selected has it whole.
 
 3. **What is applied** (`card_done`). The garden applies a finding by the code and the rules of the
    judge of ADR-0096: a duplicate is retracted in favour of the other fact, a superseded fact stays
-   believed outside the interval of its successor, a supersede the rule forbids and a contradiction
+   believed outside the interval of its successor. The sources were read, so the rank of a source
+   does not stop a supersede here as it does there: a fact observed later that holds from no earlier
+   replaces any but the owner's own word. A supersede still forbidden and a contradiction
    become an open digest item, which marks both facts `disputed`. Each is a row of
    `reconcile_judgement`, so `reconcile_review` lists it and `reconcile_undo` reverses it, and a
    pair the owner kept apart is left alone. No fact is deleted. `other_person` changes no fact: it

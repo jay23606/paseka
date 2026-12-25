@@ -11,7 +11,7 @@ use crate::night::extract::{MAX_FACT_CHARS, Malformed, only};
 use crate::night::judge::{MAX_NOTE_CHARS, answer_object, cut, date, object_of, text};
 use crate::night::person_summary::{MAX_ALIASES, MAX_NAME_CHARS};
 use crate::night::spend::{WEIGHT_PER_TOKEN, weight};
-use crate::wire::c7::{CardFact, CardFinding, CardRelation, PersonCard};
+use crate::wire::c7::{CardFact, CardFinding, CardRelation, PersonCard, SourceKind};
 
 /// The system prompt of the check.
 pub const CARD_SYSTEM: &str = include_str!("card_check.txt");
@@ -104,16 +104,32 @@ fn person_line(card: &PersonCard) -> String {
     line
 }
 
+/// The day `fact` holds from, unless that is after the day it was said: the interval a successor
+/// left of a fact would only mislead a reader, and a future start stands in the text.
+fn from(fact: &CardFact) -> Option<String> {
+    (fact.fact.valid_from <= fact.said_at).then(|| text(&date(fact.fact.valid_from)))
+}
+
+/// Whether the owner stated `fact` themselves.
+fn by_owner(fact: &CardFact) -> bool {
+    fact.fact.source_kind == Some(SourceKind::Owner)
+}
+
 /// The line of `fact` under the name `n<at>`, its keys sorted.
 fn fact_line(at: usize, fact: &CardFact) -> String {
     let mut pairs = Vec::with_capacity(8);
     if let Some(attribute) = &fact.attribute {
         pairs.push(("attribute", text(attribute)));
     }
+    if by_owner(fact) {
+        pairs.push(("by_owner", "true".to_owned()));
+    }
     if fact.fact.disputed == Some(true) {
         pairs.push(("disputed", "true".to_owned()));
     }
-    pairs.push(("from", text(&date(fact.fact.valid_from))));
+    if let Some(from) = from(fact) {
+        pairs.push(("from", from));
+    }
     pairs.push(("id", text(&format!("n{at}"))));
     if !fact.checked {
         pairs.push(("new", "true".to_owned()));
@@ -215,24 +231,23 @@ pub struct Evidence {
     pub second: Vec<String>,
 }
 
-impl Evidence {
-    /// Whether no source could be read.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.first.is_empty() && self.second.is_empty()
-    }
-}
-
 /// The prompt that checks `batch` of the findings on `card` against their sources.
 #[must_use]
 pub fn render_verify(card: &PersonCard, batch: &[(Found<'_>, Evidence)]) -> String {
     let side = |fact: &CardFact, source: &[String]| {
-        object_of(&[
-            ("from", text(&date(fact.fact.valid_from))),
+        let mut pairs = Vec::with_capacity(5);
+        if by_owner(fact) {
+            pairs.push(("by_owner", "true".to_owned()));
+        }
+        if let Some(from) = from(fact) {
+            pairs.push(("from", from));
+        }
+        pairs.extend([
             ("said", text(&date(fact.said_at))),
             ("source", Value::from(source.to_vec()).to_string()),
             ("text", text(&cut(&fact.fact.fact, MAX_FACT_CHARS))),
-        ])
+        ]);
+        object_of(&pairs)
     };
     let mut out = person_line(card);
     for (at, (found, evidence)) in batch.iter().enumerate() {
@@ -256,6 +271,10 @@ pub fn render_verify(card: &PersonCard, batch: &[(Found<'_>, Evidence)]) -> Stri
 pub enum Verdict {
     /// It holds.
     Confirmed,
+    /// Of the two facts the first holds now and the second is over.
+    First,
+    /// Of the two facts the second holds now and the first is over.
+    Second,
     /// They do not settle it.
     Unsure,
     /// It is wrong.
@@ -288,6 +307,8 @@ pub fn parse_verify(
         };
         let verdict = match item.get("verdict").and_then(Value::as_str) {
             Some("confirmed") => Verdict::Confirmed,
+            Some("first") => Verdict::First,
+            Some("second") => Verdict::Second,
             Some("refuted") => Verdict::Refuted,
             _ => Verdict::Unsure,
         };
@@ -296,15 +317,21 @@ pub fn parse_verify(
     Ok((0..count).map(verdict).collect())
 }
 
-/// `found` after `verdict`: dropped when refuted, a contradiction for the owner when the sources do
-/// not settle a pair, else as it is, under the note of the check against the sources when there is
-/// one.
+/// `found` after `verdict`: dropped when refuted, a supersede when the sources show which fact of a
+/// pair holds, a contradiction for the owner when they do not settle it, else as it is, under the
+/// note of the check against the sources when there is one.
 #[must_use]
 pub fn settled(mut found: Found<'_>, verdict: Verdict, note: Option<String>) -> Option<Found<'_>> {
-    match verdict {
-        Verdict::Refuted => return None,
-        Verdict::Unsure if found.other.is_some() => found.relation = CardRelation::Contradiction,
-        Verdict::Unsure | Verdict::Confirmed => {}
+    match (verdict, found.other) {
+        (Verdict::Refuted, _) => return None,
+        (Verdict::Unsure, Some(_)) => found.relation = CardRelation::Contradiction,
+        (Verdict::First, Some(_)) => found.relation = CardRelation::Supersedes,
+        (Verdict::Second, Some(other)) => {
+            found.other = Some(found.fact);
+            found.fact = other;
+            found.relation = CardRelation::Supersedes;
+        }
+        (Verdict::Confirmed, _) | (_, None) => {}
     }
     if let Some(note) = note {
         found.note = note;
@@ -328,6 +355,23 @@ mod tests {
         serde_json::from_value(json!({"entity": "p-ada", "name": "Ada", "aliases": [],
             "owner": true, "important": false, "facts": facts, "left": 0}))
         .unwrap()
+    }
+
+    /// The owner's own word is marked, and a start after the day a fact was said is left out.
+    #[test]
+    fn a_line_names_the_owners_word_and_no_start_after_the_day_it_was_said() {
+        let mut one = fact("f1", false);
+        let line = |one: &Value| {
+            let card = card(std::slice::from_ref(one));
+            let shown = Shown::new("2026-01-02", &card, 1_000).unwrap();
+            shown.prompt.lines().last().unwrap().to_owned()
+        };
+        let plain = line(&one);
+        assert!(plain.contains("\"from\"") && !plain.contains("by_owner"));
+        one["fact"]["valid_from"] = json!(864_000);
+        one["fact"]["source_kind"] = json!("owner");
+        let owned = line(&one);
+        assert!(!owned.contains("\"from\"") && owned.contains("\"by_owner\""));
     }
 
     #[test]
@@ -396,6 +440,16 @@ mod tests {
         assert_eq!(after(Verdict::Confirmed), Some(CardRelation::Supersedes));
         assert_eq!(after(Verdict::Unsure), Some(CardRelation::Contradiction));
         assert_eq!(after(Verdict::Refuted), None);
+        let ids = |verdict| {
+            let held = settled(found.clone(), verdict, None).unwrap().wire();
+            (held.fact, held.other.unwrap(), held.relation)
+        };
+        let (f1, f2) = ("f1".to_owned(), "f2".to_owned());
+        assert_eq!(
+            ids(Verdict::First),
+            (f1.clone(), f2.clone(), CardRelation::Supersedes)
+        );
+        assert_eq!(ids(Verdict::Second), (f2, f1, CardRelation::Supersedes));
 
         let answer = json!({"verdicts": [{"id": "v0", "verdict": "refuted", "note": "two trips"},
             {"id": "v1", "verdict": "confirmed"}, {"id": "v1", "verdict": "refuted"}]});
