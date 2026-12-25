@@ -75,6 +75,8 @@ export function makeDocument() {
     createElement: function (tag) { return new Element(tag); },
     createElementNS: function (ns, tag) { return new Element(tag); },
     createTextNode: function (v) { return new Text(v); },
+    addEventListener: function () {},
+    removeEventListener: function () {},
     getElementById: function (id) { return html.all().find(function (e) { return e.id === id; }) || null; },
   };
 }
@@ -104,8 +106,11 @@ export async function openClient(dir, hash, answer) {
     location: { hash },
     history: { replaceState: function (state, title, url) { window.location.hash = url; } },
     addEventListener: function (type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener: function () {},
     setTimeout: function () { return 0; },
     clearTimeout: function () {},
+    setInterval: function () { return 0; },
+    clearInterval: function () {},
     confirm: function () { return true; },
     performance: { now: function () { return 0; } },
     localStorage: { getItem: function () { return null; }, setItem: function () {} },

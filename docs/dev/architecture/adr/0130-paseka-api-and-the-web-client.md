@@ -145,7 +145,13 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   Plugins and Settings.
   The calendar is linked from Today, the page of each plugin that is on, developer ones included,
   from Plugins.
-- Hash routing: `#/` Today, `#/goals`, `#/calendar` and `#/day/<day>` (ADR-0187), `#/agents`, `#/board` (section 8), `#/functions` (Plugins), `#/tab/<plugin>`, `#/settings`, `#/settings/plugins` and `#/settings/plugins/<plugin>` (section 10), `#/settings/models` (section 9), `#/settings/secretary`
+- Plugins (`#/functions`) is a tile per plugin, developer ones in a block apart: its title, switch, summary,
+  version and a link to its settings; the whole tile of a plugin that is on opens its page. It asks
+  `GET /api/days` for today once, and again after a switch: the tile shows the plugin's first layer as
+  Today's tiles do (ADR-0187 section 4), and nothing for a plugin without days. The answer's refusal of a
+  plugin and the reason of a package that does not load (`refused`) stand on that plugin's tile, a failed
+  `days` in one line above the tiles, which stay.
+- Hash routing: `#/` Today, `#/goals`, `#/calendar` and `#/day/<day>` (ADR-0187), `#/agents`, `#/board` (section 8), `#/functions` (Plugins), `#/tab/<plugin>` (a plugin's page), `#/settings`, `#/settings/plugins` and `#/settings/plugins/<plugin>` (section 10), `#/settings/models` (section 9), `#/settings/secretary`
   and `#/settings/secretary/<plugin>/<id>` (section 6; the former `#/advanced` paths redirect there), `#/login/<token>`.
 - Goals (`#/goals`, ADR-0189) shows the live goals in columns by the owner of the next step (`owner`, `agent`,
   `third_party`, none), those in `looks_done` in a group that asks to confirm, and `done` and `rejected` behind a
@@ -154,7 +160,7 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   the answer gives only Unix ones (section 4). After each `state` or `edit` request, whatever its outcome, the page
   reads the goal again and shows that answer; until then the goal's controls are locked. A list with `cut` says that
   older goals are not shown, and a failed read is shown as such with a retry, never as an empty list.
-- A plugin tab is rendered only from its `views/web.json` spec through one renderer per C12
+- A plugin's page is rendered only from its `views/web.json` spec through one renderer per C12
   component (`stat`, `ledger`, `matrix`, `series`, `list`, `waiting`, `form`, `catalogue`,
   `settings`); there is no page written for one plugin. `stat` shows a dash for `null`
   (the word "unknown" only as its title), never `0`, and no state line for state `unknown`
@@ -162,21 +168,21 @@ All under `/api/`, JSON in and out; `lang` is `ru` or `en`, default `engine.lang
   the page.
 - The look is one, dark and dense: `base.css` holds it, with its colours as custom properties of
   `:root`. There is no theme setting and no light mode. Text has a contrast of at least 4.5:1 (large
-  text 3:1), keyboard focus is visible on every control, and no page scrolls sideways: a wide table
-  scrolls inside its own box. UI strings are Russian and English, the install language by default,
+  text 3:1), keyboard focus is visible on every control, and no page scrolls sideways: a long word wraps
+  by the one rule of `.main`, and a wide table scrolls inside its own box. UI strings are Russian and English, the install language by default,
   switchable on the Settings page for this browser.
 - The layout works from 360 px. Nothing in it names a tariff, a price or a payment; the
   "server" part shows only live facts of this install (host name, address, version) and no
   general text.
 - One screen (the owner, 2026-11-30): a page fits one screen and long lists fold; only a page
-  that is itself a list scrolls. A plugin tab puts its `stat`s in one row and the other
+  that is itself a list scrolls. A plugin's page puts its `stat`s in one row and the other
   components in two columns on a screen 1000 px or wider (`waiting`, `ledger`, `list`, `form`
   in the first, the rest in the second, by component type, never by plugin); every block but a
   stat folds under its title, `form`, `series` and `catalogue` start folded, and
   the browser remembers each block's state; a `ledger` shows its last three records, each on
   one line until opened, and a "show more" button; a `series` draws its metrics as small charts
   side by side. A plugin's form is on its own page of Settings (section 10), and the agents'
-  board scrolls inside its columns, not the page. The measure is a
+  board scrolls inside its columns from 700 px, where they stand side by side. The measure is a
   1440×900 screen.
   An `enum` setting with a single option is not shown: it is no choice (the owner, remark 7).
 
@@ -225,7 +231,7 @@ moves here, as the section Agents (ADR-0187).
   Superseded in part by ADR-0145 (2026-12-01): the daemon reads through the hive's long-lived
   reader `hive_mcp.hive_command reader` and the CLI only while the hive has none; once there is
   a snapshot every request is answered from it at once however old it is, with its age. Without `[hive_mcp]` there is no board (`/api/board` is `404`
-  `not_configured`, `session.board` is `false`, the tab is not shown).
+  `not_configured`, `session.board` is `false`, and Agents says that there is no board).
 - Columns: the hive decides where a card stands; the daemon only splits the hive's
   `in_progress` by state (`check` and `review` are "checking", the rest "in progress") and its
   `waiting` by cause (`queue` is "queued", every other cause "waiting"), keeps the hive's order,
@@ -235,8 +241,14 @@ moves here, as the section Agents (ADR-0187).
   time of a hold or retry, a hold more than a year ahead shown as open-ended), and for a done
   card when it finished and how long it took. Every time is the install's wall time
   (`*_local`), so the client converts no epoch (section 4).
+- The client draws them as three columns with the sums of the daemon's counts: in progress (`working`,
+  `check`), waiting (`waiting`, `queue` and any key it does not know) and done lately (`done`). Among the
+  waiting, the cards of cause `owner` come first and are marked, those of `queue` last. The done ones begin
+  with Home's `done`, since the hive's own cards may push the owner's out of the newest 40. Home's `next` is
+  under the columns, folded at first. The page shows the snapshot's age and asks again every 30 s while it
+  is in view; a refused board and a refused `/api/home` each say so and leave the other.
 - A card opens (amendment of 2026-12-01, the owner's remark 14: in the old dashboard a card
-  opened, here it did not). Its title on the board links to `#/board/<id>`, a page that shows
+  opened, here it did not). Its title on Agents links to `#/board/<id>`, a page that shows
   what the card is and where it stands, read only: its state, step, round, how long it has gone,
   what it waits for (the hive's cause and reason, the cards it waits on, its place in the queue,
   a hold or a retry), its epic, children and the cards it waits on or that wait on it, its goal
@@ -315,15 +327,16 @@ The owner (remark 9): a plugin's settings were drawn twice, on its tab (the view
 component) and on the Settings page, and every new plugin would repeat it. As in an editor's
 settings, they now have one place.
 
-- Settings has sub-tabs: General (`#/settings`: this browser's language and calendar week, time, server, session), Plugins
-  (`#/settings/plugins`) and, with qb, Models and subscriptions (section 9).
-- Plugins lists every installed plugin, product first, developer ones apart, each with its
-  switch (`toggle`, the same as on the Plugins page) and a link to its page. `#/settings/plugins/<plugin>`
+- Settings has sub-tabs: General (`#/settings`: time, goal nudges, this browser's language and calendar week,
+  server, session), Plugins (`#/settings/plugins`), Connectors (`#/settings/connectors`), with qb Models and
+  subscriptions (section 9), and with the core prompts' store Assistant settings (`#/settings/secretary`, section 6).
+- Plugins is the same tiles as the Plugins page, without the numbers of today: product plugins first,
+  developer ones apart, each with its switch (`toggle`) and, for a plugin with settings, a link to them. `#/settings/plugins/<plugin>`
   is the only page that draws the plugin's form (C12 `settings` and `settings_set`, from the
   manifest's `[[setting]]`), unfolded, with the plugin's switch; a plugin that is off keeps its
   settings and the page says they act once it is on.
-- A plugin tab draws no form: its head has a gear "Settings" linking to that page when the
-  plugin has settings. A view's `settings` component of the tab's own plugin is not drawn; one
+- A plugin's page draws no form: its head has a gear "Settings" linking to that page when the
+  plugin has settings. A view's `settings` component of the page's own plugin is not drawn; one
   naming another plugin is a link to that plugin's page. C12 is unchanged; a plugin's view may
   keep the component.
 - One search field on every Settings page searches all settings at once: the general ones (by
@@ -400,7 +413,7 @@ An owner-designed addition, not a port. The owner asked for the link in the chat
 
 ### 13. Sub-tabs and cards (amendment, 2026-12-12)
 
-An owner-designed addition, not a port. The owner (msg 19290) on a plugin tab that listed its
+An owner-designed addition, not a port. The owner (msg 19290) on a plugin's page that listed its
 platforms as long lines of text above its feed:
 
 > Это всё ещё нечитаемо. Нужны карточки площадок, причём подвкладкой, чтобы их было удобно
@@ -433,7 +446,7 @@ C12 1.1.0 adds them for every plugin, additively; no view written for one plugin
 - The client still ranks, counts and judges nothing (section 5): the order, the tones, the
   progress numbers and the badges' words are the plugin's. Links are drawn only for `https://`.
 - The host speaks C12 1.1.0 and takes 1.0.x packages unchanged; a package using `tabs` or `cards`
-  declares 1.1.0, so an older host refuses it with its one line rather than drawing a tab whose
+  declares 1.1.0, so an older host refuses it with its one line rather than drawing a page whose
   blocks it cannot read.
 
 ## Consequences

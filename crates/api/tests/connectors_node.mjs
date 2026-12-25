@@ -39,6 +39,7 @@ const routes = {
   'GET /api/settings': function () { return { body: { today: '2030-01-15' } }; },
   'GET /api/plugins': function () { return { body: PLUGINS }; },
   'GET /api/connectors': function () { return { body: CONNECTORS }; },
+  'GET /api/days': function () { return { body: { plugins: [] } }; },
   'GET /api/plugins/activity/settings': function () { return { body: [] }; },
   'GET /api/plugins/garmin/settings': function () { return { body: [{ key: 'history_days', type: 'int', value: '30', default: '30', label: { en: 'History to import, days' }, dated: false }] }; },
   'GET /api/plugins/garmin/view/settings': function () { return { body: SETTINGS_VIEW }; },

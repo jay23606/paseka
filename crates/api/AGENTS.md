@@ -24,7 +24,7 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
 - **The web client** lives in `crates/dashboard/src/web/`, embedded deflated (ADR-0196): vanilla JS and
   CSS, no build step, no npm, no CDN, no web font, no inline script or style (the CSP is
   `default-src 'self'`). One renderer per C12 component in `views.js`, registered as
-  `RENDERERS.<type> = `; `assets::tests` checks that every component type has one. A plugin tab
+  `RENDERERS.<type> = `; `assets::tests` checks that every component type has one. A plugin's page
   is drawn only from its view spec: never a page written for one plugin. `stat` shows unknown
   (`null`) as a dash, never as 0, and no state line for state `unknown`. A `matrix` cell is green or red only by
   the goal state the plugin gives beside it (a row's `states`, the answer's `sums_states`): `met` green,
@@ -35,9 +35,11 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   An average's title names its days (`averages_days`) and the goal it was judged against
   (`averages_goals`); the client computes no total and judges no goal itself. A day of the table is
   a button that makes it the page's day. The look is one, dark: `base.css` alone, its
-  colours only the tokens of its `:root`, each text colour at least 4.5:1 on the surfaces it is used on. The
+  colours only the tokens of its `:root`, each text colour at least 4.5:1 on the surfaces it is used on; a long
+  word wraps by the one rule of `.main`, so no page scrolls sideways. The
   sections are on top: Today, Goals, Agents, Plugins (`#/functions`), Settings; the calendar is linked from Today, a
-  plugin's page from Plugins. Strings are in `i18n.js`, Russian and English.
+  plugin's page from its tile on Plugins, which has the plugin's first layer of today from `/api/days` and
+  names no plugin. Each page of Settings is `settingsPage` with its body. Strings are in `i18n.js`, Russian and English.
   The warning of the prompt editor is the owner's text, verbatim. Nothing names a tariff, a
   price or a payment.
 - **Today and the calendar** (ADR-0187): `GET /api/days?from=&to=` asks the host's `days` (every enabled plugin's
@@ -49,7 +51,9 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `DayTotal`. Today's matrix is `weekMatrix` over the rolling seven days, whatever `paseka.week` says.
   The client computes dates only: the week is the 7 days ending on its day by default, or the calendar
   week from Monday or Sunday by the browser's setting `paseka.week`; a month grid is whole weeks, at most 42 days.
-  The agents' board is the section Agents (`#/agents`), not Today.
+  The agents' board is the section Agents (`#/agents`), not Today: `agentColumns` puts every card of the answer
+  in one of three columns, a column it does not know among the waiting, and only the wait cause `owner` counts as
+  waiting for the owner; Home's `next` is folded under them.
 - **The goals** (ADR-0189 section 3): `/api/goals` passes the host's `aims_heads`, `aim_get`, `aim_state` and `aim_edit`
   through unchanged; the routes and bodies are in ADR-0130 section 4. A change's cause is always the actor `owner`, never
   taken from the body; the host checks values, unknown ids and changes that change nothing.
