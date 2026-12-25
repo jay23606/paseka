@@ -70,12 +70,6 @@ pub fn answer(socket: &Path, ask: &Ask) -> Result<Value, Refusal> {
     };
     let input = input.map_err(|e| Refusal::new("internal", format!("the request: {e}")))?;
     let raw = unix_http::post(socket, "garden", method, &input)?;
-    if raw.is_empty() {
-        return Err(Refusal::new(
-            "unavailable",
-            "the garden does not answer: it closed the connection",
-        ));
-    }
     let bad = || Refusal::new("internal", "the garden's answer is not C7");
     let (status, body) = unix_http::parse(&raw).ok_or_else(bad)?;
     if status != 200 {

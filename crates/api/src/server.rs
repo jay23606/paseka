@@ -1,7 +1,8 @@
 //! The routes of `paseka-api` (ADR-0130 sections 3 and 4): the embedded client, the login and
 //! the session, the core settings, the plugins and the goals (ADR-0189) passed through the plugin
-//! host unchanged, the core's prompts (ADR-0138) and the day summaries (ADR-0188) through the
-//! engine's C6 socket, and the people through the garden's C7 socket.
+//! host unchanged, the core's prompts (ADR-0138), the day summaries (ADR-0188) and the
+//! day's meetings (ADR-0194) through the engine's C6 socket, and the people through the garden's
+//! C7 socket.
 
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
@@ -13,7 +14,8 @@ use std::time::{Duration, Instant};
 use paseka_contracts::BUILD_VERSION;
 use paseka_contracts::generated::c6::{
     CorePromptDecideRequest, CorePromptHistory, CorePromptRequest, CorePromptRestoreRequest,
-    CorePromptSetRequest, CorePrompts, DaySummaryAnswer, DaySummaryRequest, Empty, PromptStatus,
+    CorePromptSetRequest, CorePrompts, DayMeetings, DayMeetingsRequest, DayMeetingsState,
+    DaySummaryAnswer, DaySummaryRequest, Empty, Meeting, PromptStatus,
 };
 use paseka_contracts::plugin_client::{ConnectorGrant, ConnectorGrantReason};
 use serde_json::{Value, json};
@@ -32,6 +34,9 @@ use paseka_civil::Zone;
 
 /// The most connections served at once.
 pub const MAX_CONNECTIONS: usize = 8;
+/// The most `GET /api/days/<day>/meetings` answered at once: with a slow calendar they leave the
+/// six connections a browser opens free for every other request.
+pub const MAX_MEETING_READS: usize = MAX_CONNECTIONS - 6;
 /// The longest wait for one read or write of a connection.
 pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a kept-alive connection waits for its next request (ADR-0146).
@@ -62,6 +67,7 @@ pub struct Server {
     engine: Option<Box<dyn Engine>>,
     host_name: Option<String>,
     connections: AtomicUsize,
+    meeting_reads: AtomicUsize,
 }
 
 impl Server {
@@ -92,6 +98,7 @@ impl Server {
             host,
             clock,
             connections: AtomicUsize::new(0),
+            meeting_reads: AtomicUsize::new(0),
         }
     }
 
@@ -363,7 +370,7 @@ impl Server {
                 self.settings_set(name, body())
             }
             (_, ["core-prompts", ..]) => self.core_prompts(request, parts),
-            ("GET", ["days", day, "summary"]) => self.day_summary(day),
+            ("GET", ["days", day, read]) => self.day_read(day, read),
             _ => refusal(404, "not_found", "no such endpoint"),
         }
     }
@@ -443,11 +450,13 @@ impl Server {
         }
     }
 
-    /// The summary of the past day `day` through the engine (ADR-0188 section 7): C6
-    /// `day_summary` with `generate`, so that the first opening of a day without one has it
-    /// written; the answer checked against C6 and passed on with `generated_local`, the install's
-    /// `YYYY-MM-DD HH:MM` of the summary's `generated_at`.
-    fn day_summary(&self, day: &str) -> Response {
+    /// What the engine answers of the day `day`: its `summary` or its `meetings`.
+    fn day_read(&self, day: &str, read: &str) -> Response {
+        let without_method = match read {
+            "summary" => "the engine does not write day summaries",
+            "meetings" => "the engine does not read the calendar",
+            _ => return refusal(404, "not_found", "no such endpoint"),
+        };
         let Some(engine) = self.engine.as_deref() else {
             return refusal(
                 404,
@@ -458,34 +467,64 @@ impl Server {
         if !day_name(day) {
             return refusal(400, "invalid", "the day must be YYYY-MM-DD");
         }
+        let answer = if read == "summary" {
+            self.day_summary(engine, day)
+        } else {
+            self.day_meetings(engine, day)
+        };
+        match answer {
+            Ok(answer) => Response::json(200, &answer),
+            // The engine's `not_found`: an engine of an earlier build, without the method.
+            Err(refused) if refused.code == "unknown_prompt" => {
+                refusal(503, "unavailable", without_method)
+            }
+            Err(refused) => Response::json(refused.status(), &refused.body()),
+        }
+    }
+
+    /// The summary of the past day `day` through the engine (ADR-0188 section 7): C6
+    /// `day_summary` with `generate`, so that the first opening of a day without one has it
+    /// written; the answer checked against C6 and passed on with `generated_local`, the install's
+    /// `YYYY-MM-DD HH:MM` of the summary's `generated_at`.
+    fn day_summary(&self, engine: &dyn Engine, day: &str) -> Result<Value, Refusal> {
         let input = serde_json::to_value(DaySummaryRequest {
             day: day.to_owned(),
             generate: true,
         })
         .unwrap_or(Value::Null);
-        let checked = engine.call("day_summary", &input).and_then(|answer| {
+        let mut answer = engine.call("day_summary", &input).and_then(|answer| {
             serde_json::from_value::<DaySummaryAnswer>(answer)
                 .and_then(serde_json::to_value)
                 .map_err(|_| Refusal::new("internal", "the engine's answer is not C6"))
-        });
-        match checked {
-            Ok(mut answer) => {
-                let at = answer
-                    .pointer("/summary/generated_at")
-                    .and_then(Value::as_i64);
-                if let (Some(at), Some(summary)) = (at, answer.get_mut("summary")) {
-                    summary["generated_local"] = json!(self.local_time(at));
-                }
-                Response::json(200, &answer)
-            }
-            // The engine's `not_found`: an engine of an earlier build, without the method.
-            Err(refused) if refused.code == "unknown_prompt" => refusal(
-                503,
-                "unavailable",
-                "the engine does not write day summaries",
-            ),
-            Err(refused) => Response::json(refused.status(), &refused.body()),
+        })?;
+        let at = answer
+            .pointer("/summary/generated_at")
+            .and_then(Value::as_i64);
+        if let (Some(at), Some(summary)) = (at, answer.get_mut("summary")) {
+            summary["generated_local"] = json!(self.local_time(at));
         }
+        Ok(answer)
+    }
+
+    /// The meetings of the date `day` through the engine (ADR-0194 section 3): C6 `day_meetings`,
+    /// its answer checked against C6 and passed on unchanged. Over [`MAX_MEETING_READS`] at once
+    /// it is refused `busy`.
+    fn day_meetings(&self, engine: &dyn Engine, day: &str) -> Result<Value, Refusal> {
+        if self.meeting_reads.fetch_add(1, Ordering::AcqRel) >= MAX_MEETING_READS {
+            self.meeting_reads.fetch_sub(1, Ordering::AcqRel);
+            return Err(Refusal::new("busy", "the calendar is still being read"));
+        }
+        let input = serde_json::to_value(DayMeetingsRequest {
+            date: day.to_owned(),
+        })
+        .unwrap_or(Value::Null);
+        let answer = engine.call("day_meetings", &input);
+        self.meeting_reads.fetch_sub(1, Ordering::AcqRel);
+        serde_json::from_value::<DayMeetings>(answer?)
+            .ok()
+            .filter(|meetings| answer_holds(meetings, day))
+            .and_then(|meetings| serde_json::to_value(meetings).ok())
+            .ok_or_else(|| Refusal::new("internal", "the engine's answer is not C6"))
     }
 
     /// `value` with `at_local`, the install's `YYYY-MM-DD HH:MM` of `at`, beside every `at` of
@@ -1325,6 +1364,46 @@ pub fn day_name(day: &str) -> bool {
                 b.is_ascii_digit()
             }
         })
+}
+
+/// Whether `answer` is of `day` and keeps what C6 `DayMeetings` says beyond its types: the fields
+/// of its state and no others, and each meeting's times.
+fn answer_holds(answer: &DayMeetings, day: &str) -> bool {
+    let fields = match (
+        answer.state,
+        &answer.meetings,
+        answer.more,
+        answer.reason.as_deref(),
+    ) {
+        (DayMeetingsState::NotConnected, None, None, None) => true,
+        (DayMeetingsState::Connected, Some(meetings), Some(_), None) => {
+            meetings.iter().all(meeting_holds)
+        }
+        (DayMeetingsState::Failed, None, None, Some(reason)) => !reason.is_empty(),
+        _ => false,
+    };
+    fields && answer.date == day
+}
+
+/// Whether `meeting` has both wall times, or neither when it takes whole days.
+fn meeting_holds(meeting: &Meeting) -> bool {
+    match (&meeting.start, &meeting.end) {
+        (None, None) => meeting.all_day,
+        (Some(start), Some(end)) => !meeting.all_day && wall_time(start) && wall_time(end),
+        _ => false,
+    }
+}
+
+/// An owner's wall time as C6 writes it, `YYYY-MM-DD HH:MM`.
+fn wall_time(text: &str) -> bool {
+    text.split_once(' ').is_some_and(|(day, clock)| {
+        day_name(day)
+            && matches!(
+                clock.as_bytes(),
+                [b'0' | b'1', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+                    | [b'2', b'0'..=b'3', b':', b'0'..=b'5', b'0'..=b'9']
+            )
+    })
 }
 
 /// A core prompt's id, C6 `CorePromptId`: `^[a-z][a-z0-9_]{0,63}$`.

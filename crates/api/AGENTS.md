@@ -88,6 +88,12 @@ Read the root `AGENTS.md` first. Rules specific to this crate:
   `day_summary` with `generate` true, so a past day without one has it written by the engine;
   this daemon checks the answer against C6 and adds only `generated_local` to its `summary`.
   Without `engine.c6_socket` it is `not_configured`, an engine without the method `unavailable`.
+- **The day's meetings** (ADR-0194 section 3): `GET /api/days/<day>/meetings` passes the engine's C6
+  `day_meetings` on unchanged; `answer_holds` checks what C6 says beyond its types, so a `connected`
+  answer without its list is out of contract and never a day without meetings. At most
+  `MAX_MEETING_READS` run at once, one more is `busy`. Today (`loadMeetings`) never waits for them, shares
+  one request between its drawings, shows a refusal as a failure with "Try again", and puts titles and
+  places in as text, never a link.
 - **Models and subscriptions** (ADR-0130 sections 9 and 11): `src/models.rs` reads qb only over
   C4G (`qb.socket`) and C4 (qbd's `GET /v1/state` with `api.qbd_bearer_file`) and never switches
   or writes anything of qb: qb's config edit moves the comments between its `[[routes]]` items. The

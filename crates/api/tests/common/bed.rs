@@ -86,6 +86,20 @@ pub(crate) fn fake_daemon(
     seen
 }
 
+/// A fake daemon's socket that reads each request and closes the connection without an answer.
+pub(crate) fn silent_daemon(path: &Path) {
+    let listener = UnixListener::bind(path).unwrap();
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            // The request is read whole first: closing over unread bytes resets the connection.
+            let mut stream = stream.unwrap();
+            let mut piece = [0; 4096];
+            let read = stream.read(&mut piece).unwrap();
+            assert!(read > 0);
+        }
+    });
+}
+
 /// What a fake received since the last call.
 pub(crate) fn asked<T>(seen: &Mutex<Vec<T>>) -> Vec<T> {
     std::mem::take(&mut *seen.lock().unwrap())

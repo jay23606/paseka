@@ -733,7 +733,9 @@
     const list = h('div.waiting-box', null, h('p.muted', { text: t('loading') }));
     waiting.appendChild(list);
     const meetings = block(t('today_meetings'), '.blk-meetings');
-    meetings.appendChild(h('p.empty', { text: t('today_meetings_none') }));
+    const meetingsBox = h('div.today-meetings-box');
+    meetings.appendChild(meetingsBox);
+    loadMeetings(today, meetingsBox, false);
     V.append(main, [tilesBox, h('div.today-cols', null, h('div.today-left', null, waiting, week), h('div.today-right', null, meetings, goals))]);
     // The summary line: the deadlines of today and tomorrow and the questions waiting, as each answer comes.
     const counts = { due: null, waiting: null };
@@ -803,6 +805,12 @@
     const drawWaiting = function (home) {
       V.clear(list);
       const proposals = Array.isArray(home.prompt_proposals) ? home.prompt_proposals : [];
+      const unread = home.prompt_proposals_refusal;
+      // The summary line never says that nothing waits while the questions or the proposals are unread.
+      const countWaiting = function () {
+        counts.waiting = home.waiting_refusal || (unread && !state.waitingCount) ? null : state.waitingCount;
+        drawSub();
+      };
       if (home.waiting_refusal) {
         state.waitingCount = proposals.length;
         renderNav();
@@ -812,7 +820,7 @@
         state.waitingCount = entries.length + proposals.length;
         renderNav();
         if (!entries.length) {
-          if (!proposals.length) list.appendChild(h('p.empty', { text: t('home_waiting_none') }));
+          if (!proposals.length && !unread) list.appendChild(h('p.empty', { text: t('home_waiting_none') }));
         } else {
           const count = h('b', { text: t('home_waiting_count', { n: entries.length }) });
           const lead = h('p.lead.waiting-lead', null, count, '. ', t('home_waiting_where'));
@@ -822,16 +830,14 @@
             const left = list.querySelectorAll('li.q').length;
             if (left) count.textContent = t('home_waiting_count', { n: left });
             else if (lead.parentNode) lead.parentNode.removeChild(lead);
-            counts.waiting = state.waitingCount;
-            drawSub();
+            countWaiting();
             refreshWaiting();
           })]);
         }
       }
+      if (unread) list.appendChild(h('p.notice.notice-warn', { text: t('home_proposals_failed', { m: unread.message }) }));
       if (proposals.length) list.appendChild(proposalList(proposals));
-      // Without the list of questions the summary line does not claim there are none.
-      counts.waiting = home.waiting_refusal ? null : state.waitingCount;
-      drawSub();
+      countWaiting();
     };
     const settling = function () { return list.querySelector('li.q.is-busy, li.q.is-answered') !== null; };
     const refreshWaiting = function () {
@@ -858,6 +864,69 @@
       V.clear(goalsBox);
       goalsBox.appendChild(h('p.notice.notice-warn', { text: t('error', { m: err.message }) }));
     });
+  }
+
+  // ---------- the day's meetings (ADR-0194) ----------
+
+  // The read of a day's meetings that is on its way, shared by every drawing of Today: with a slow calendar each new
+  // request would hold one more of the few connections a browser opens.
+  let meetingsRead = null;
+  function readMeetings(day) {
+    if (meetingsRead && meetingsRead.day === day) return meetingsRead.answer;
+    const read = { day: day, answer: null };
+    read.answer = api('GET', '/api/days/' + day + '/meetings').finally(function () {
+      if (meetingsRead === read) meetingsRead = null;
+    });
+    meetingsRead = read;
+    return read.answer;
+  }
+
+  // Fills `box` with the meetings of `day`; `again` after "Try again", which then keeps the keyboard's place.
+  function loadMeetings(day, box, again) {
+    V.clear(box);
+    box.appendChild(h('p.muted', { role: 'status', text: t('loading') }));
+    readMeetings(day).then(function (answer) {
+      const shown = meetingsShown(answer);
+      V.clear(box);
+      V.append(box, shown);
+      if (again && focusLost()) document.getElementById('main').focus({ preventScroll: true });
+    }).then(null, function (err) {
+      if (err.status === 401) return;
+      V.clear(box);
+      const failed = readFailed(t('today_meetings_failed', { m: err.message }), function () { loadMeetings(day, box, true); });
+      box.appendChild(failed);
+      if (again && focusLost()) failed.querySelector('button').focus();
+    });
+  }
+
+  // A C6 `DayMeetings` as the owner sees it; throws the reason of a calendar that was not read.
+  function meetingsShown(answer) {
+    const st = answer && answer.state;
+    if (st === 'not_connected') {
+      return h('p.empty', null, t('today_meetings_off'), ' ', h('a', { href: '#/settings/connectors', text: t('today_meetings_connect') }));
+    }
+    if (st === 'failed') throw new Error(answer.reason);
+    if (st !== 'connected' || !Array.isArray(answer.meetings)) throw new Error(t('today_meetings_odd'));
+    const more = answer.more ? h('p.small.muted', { text: t('today_meetings_more') }) : null;
+    if (!answer.meetings.length) return more || h('p.empty', { text: t('today_meetings_none') });
+    return [h('ul.plain-list.today-meetings', null, answer.meetings.map(meetingItem)), more];
+  }
+
+  function meetingItem(m) {
+    return h('li.meeting', null,
+      h('p.small.muted.meeting-time', { text: meetingTime(m) }),
+      h('p.meeting-title', { text: m.title || t('today_meeting_untitled') }),
+      m.place ? h('p.small.muted.meeting-place', { text: m.place }) : null);
+  }
+
+  // When a meeting is: a start before the day or an end after it is named with its own date.
+  function meetingTime(m) {
+    if (m.all_day) {
+      return [t('today_meeting_all_day'), m.starts_before && t('today_meeting_began'), m.ends_after && t('today_meeting_goes_on')].filter(Boolean).join(', ');
+    }
+    const start = m.starts_before ? whenText(m.start) : V.timeOf(m.start);
+    const end = m.ends_after ? whenText(m.end) : V.timeOf(m.end);
+    return start + (m.starts_before || m.ends_after ? ' – ' : '–') + end;
   }
 
   // ---------- the goals (ADR-0189) ----------
@@ -969,9 +1038,9 @@
   }
 
   // A failed read: why, and a button that reads again.
-  function aimsFailed(err, again) {
-    return h('div.notice.notice-warn.aims-failed', null, h('p', { text: t('today_goals_failed', { m: err.message }) }),
-      h('button.btn.btn-small', { type: 'button', text: t('aim_retry'), onclick: again }));
+  function readFailed(text, again) {
+    return h('div.notice.notice-warn.read-failed', null, h('p', { text: text }),
+      h('button.btn.btn-small', { type: 'button', text: t('read_again'), onclick: again }));
   }
 
   function focusLost() { return !document.activeElement || document.activeElement === document.body; }
@@ -1048,7 +1117,7 @@
       V.append(item.face, [aimMarks(goal, today), goal.next_step ? h('p.small.aim-step', { text: stepText(goal.next_step) }) : null]);
       V.clear(item.more);
       if (item.unread) {
-        item.more.appendChild(h('div.form-actions', null, button('retry', '', t('aim_retry'), function () {
+        item.more.appendChild(h('div.form-actions', null, button('retry', '', t('read_again'), function () {
           begin(item);
           item.note.textContent = t('loading');
           item.keys.retry.disabled = true;
@@ -1225,7 +1294,7 @@
       }).then(null, function (err) {
         if (err.status === 401) return;
         V.clear(top);
-        const failed = aimsFailed(err, function () { load(true); });
+        const failed = readFailed(t('today_goals_failed', { m: err.message }), function () { load(true); });
         top.appendChild(failed);
         if (again && focusLost()) failed.querySelector('button').focus();
       });
@@ -1253,7 +1322,7 @@
       }).then(null, function (err) {
         if (err.status === 401 || turn !== closedTurn) return;
         V.clear(closedTop);
-        closedTop.appendChild(aimsFailed(err, function () { loadClosed(); closedSwitch.focus(); }));
+        closedTop.appendChild(readFailed(t('today_goals_failed', { m: err.message }), function () { loadClosed(); closedSwitch.focus(); }));
       });
     };
     closedSwitch.addEventListener('change', loadClosed);

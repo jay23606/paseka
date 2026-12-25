@@ -186,3 +186,12 @@ fn agents_has_three_columns_and_plugins_a_tile_with_todays_number_each() {
 fn a_change_on_each_page_of_settings_sends_its_request() {
     node("settings_node.mjs");
 }
+
+/// Today's meetings: the page is drawn while they are out and opening it again shares the request; a calendar not
+/// connected, a day without meetings and a failure with "Try again" have their own words, a refusal being a failure; all-day
+/// meetings, a time of another day with its date, a repeated meeting, a missing title and a cut list are said; a title is
+/// whole and text. The refused proposals of the agents are said.
+#[test]
+fn today_shows_the_days_meetings_and_tells_a_failure_from_a_free_day() {
+    node("meetings_node.mjs");
+}
