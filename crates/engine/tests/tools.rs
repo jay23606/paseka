@@ -1006,6 +1006,35 @@ fn read_file_numbers_lines_from_a_one_indexed_offset() {
 }
 
 #[test]
+fn read_file_counts_a_last_line_without_a_newline() {
+    let dir = Scratch::new();
+    for lines in [51, MAX_LINES + 1] {
+        let text: Vec<String> = (1..=lines).map(|n| format!("line {n}")).collect();
+        fs::write(dir.path("open.txt"), text.join("\n")).unwrap();
+        let limit = lines - 1;
+        let first = read(&dir.0, json!({"path": "open.txt", "limit": limit}));
+        assert_eq!(first["truncated"], true, "{lines}");
+        assert_eq!(
+            first["hint"],
+            format!("Use offset={lines} to continue reading (showing 1-{limit} of {lines} lines)")
+        );
+        let last = read(&dir.0, json!({"path": "open.txt", "offset": lines}));
+        assert_eq!(last["content"], format!("{lines}|line {lines}"));
+        assert_eq!(last["truncated"], false);
+        let past = read(&dir.0, json!({"path": "open.txt", "offset": lines + 1}));
+        assert_eq!(past["content"], "");
+        assert_eq!(
+            past["hint"],
+            format!(
+                "Note: offset {} is beyond the end of the file ({lines} lines total). Retry with \
+                 offset <= {lines}.",
+                lines + 1
+            )
+        );
+    }
+}
+
+#[test]
 fn read_file_coerces_offset_and_limit_as_python_int() {
     let dir = Scratch::new();
     fs::write(dir.path("f.txt"), "one\ntwo\nthree\n").unwrap();
