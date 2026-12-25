@@ -356,6 +356,36 @@ def test_migrate_command_makes_the_store_opens_one_of_alpha9_and_refuses_an_olde
     assert schema(old) == before
 
 
+def test_a_config_or_store_the_cli_cannot_read_is_one_line_naming_the_file_or_key(tmp_path, monkeypatch, capsys):
+    """The installer puts all `hive.py migrate` prints into its one error line: no traceback, exit 1."""
+    monkeypatch.delenv('HIVE_DB', raising=False)
+    config, blocked, garbage = example_with(tmp_path, 'drop'), tmp_path / 'a-file', tmp_path / 'garbage.db'
+    good = config.read_text()
+    blocked.write_text('')
+    garbage.write_text('no database ' * 100)
+    db = re.search('^db = .*$', good, re.M).group()
+    text = re.search('^result_note = .*$', good, re.M).group()
+    zone = re.search('^owner_tz = .*$', good, re.M).group()
+    main = cli('hive_cli_refusals').main
+    for broken, said in [
+            (good.replace(text, 'result_note = "absent.txt"'), f"{tmp_path / 'absent.txt'}: No such file or directory"),
+            (good.replace(db, f'db = "{blocked}/data/hive.db"'), f'{blocked}/data: Not a directory'),
+            (good.replace(db, f'db = "{garbage}"'), f'{garbage}: file is not a database'),
+            (good.replace(db, ''), 'config: missing key db'),
+            (good.replace('[ladder.', '[stairs.'), 'config: missing key ladder'),
+            (good.replace(zone, 'owner_tz = "Nowhere/None"'),
+             "config: owner_tz must be an IANA zone of this host, got 'Nowhere/None'"),
+            (good + 'half a line\n', f'{config}: Expected ')]:
+        assert broken != good
+        config.write_text(broken)
+        assert main(['--config', str(config), 'migrate']) == 1
+        out, err = capsys.readouterr()
+        assert out == '' and err.startswith(f'hive: {said}') and len(err.splitlines()) == 1, err
+    config.unlink()
+    assert main(['--config', str(config), 'migrate']) == 1
+    assert capsys.readouterr().err == f'hive: {config}: No such file or directory\n'
+
+
 def test_gate_timeout_is_the_card_override_else_the_config_else_300():
     assert store.gate_timeout({}) == 300
     assert store.gate_timeout({'gate_timeout_s': 120}) == 120
