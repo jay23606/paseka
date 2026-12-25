@@ -933,6 +933,20 @@ impl Night<'_> {
         self.line(&line)
     }
 
+    /// The request of `candidate` from the message `id` written at `at`, past the screen and
+    /// weighed; `retold` when it only retells.
+    fn request(
+        &mut self,
+        candidate: &Candidate,
+        id: &str,
+        at: Option<f64>,
+        retold: bool,
+    ) -> Option<ProposeRequest> {
+        let proposal = history_proposal(candidate, id, at, &self.settings.assistant_entity)
+            .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
+        self.totals.screen(proposal)
+    }
+
     /// Proposes the candidates of `job`'s answer, hands the seeded ones to `seedbed_done`, and
     /// writes a forest record of each unit the transcript held whole (the first always), each
     /// unit then done.
@@ -961,14 +975,7 @@ impl Night<'_> {
                 continue;
             };
             let retold = candidate.retold || job.retelling;
-            let proposal = history_proposal(
-                candidate,
-                &message.id,
-                message.at,
-                &self.settings.assistant_entity,
-            )
-            .and_then(|request| weigh(candidate, retold, self.settings.min_matters, request));
-            let Some(mut request) = self.totals.screen(proposal) else {
+            let Some(mut request) = self.request(candidate, &message.id, message.at, retold) else {
                 continue;
             };
             if retold {
