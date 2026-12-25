@@ -2825,12 +2825,12 @@ class Dispatcher:
 
     def deliver(self, o):
         """Hand outbox row `o` to the delivery adapter: its payload with the card's class and visibility, the
-        summaries bounded and the last worker report as `text`."""
+        summaries bounded and the last worker report as `text`, the whole cut to the wire limit (delivery.bounded)."""
         payload = json.loads(o['payload'])
         card = self.conn.execute('SELECT card_class,owner_visible FROM cards WHERE id=?', (o['card_id'],)).fetchone()
         if card is not None:
             payload.update(card_class=card['card_class'], owner_visible=bool(card['owner_visible']))
-        # Bound duplicated summary fields before adding worker text (64 KiB wire limit).
+        # Bound duplicated summary fields before adding worker text.
         for field, limit in (('result_line', 2000), ('report_excerpt', 2500)):
             if isinstance(payload.get(field), str):
                 payload[field] = payload[field][:limit]
@@ -2839,8 +2839,7 @@ class Dispatcher:
             if run is not None and run['report']:
                 payload['text'] = run['report'][:8000]
                 payload['text_truncated'] = len(run['report']) > 8000
-        self.adapter().deliver(delivery.Event(o['kind'], o['event_id'], json.dumps(payload, ensure_ascii=False),
-                                              o['source_ts']))
+        self.adapter().deliver(delivery.Event(o['kind'], o['event_id'], delivery.bounded(payload), o['source_ts']))
 
 
 COOLDOWN_KINDS = (('provider', 'provider_cooldown:'), ('executor', 'executor_cooldown:'))
