@@ -7,7 +7,8 @@ Relates to: ADR-0143 (plugin goals and their reminder channel and budget), ADR-0
 layer, the pattern of this store), ADR-0160 (the `source_ref` form), ADR-0118 (the backup's scan of
 SQLite files), ADR-0187 (plugin days and the shared calendar's `goals` layer), ADR-0159 and
 ADR-0177 (connectors and the plugin host's client socket), ADR-0056 (the connectors' runner and
-`connectors.log`), ADR-0186 (the night's walk of the archive)
+`connectors.log`), ADR-0186 (the night's walk of the archive), ADR-0178 section 10 (who a name
+is and whom a kept entity id stands for)
 Amended by: ADR-0193 (section 12: the run proposes the recipes of explored custom connectors)
 Amended by: the amendments of 2026-12-19 below (the run reads forward until caught up from the
   install on, more often and `partial` when behind; the goals in the secretary's turn)
@@ -90,7 +91,7 @@ socket (`plugins.socket`, the hand-written `plugin_client` ops of `paseka-contra
 | `state` | section 5 |
 | `revision` | integer, 1 at creation, one more for each revision (section 8) |
 | `created_at` | Unix seconds |
-| `people` | up to 20 distinct entity ids of the garden, each 1 to 200 bytes, not blank and without control characters, answered in byte order; an empty set says the people were looked for and nobody was found, no field that they were never looked for |
+| `people` | up to 20 distinct entity ids of the garden, each 1 to 200 bytes, not blank and without control characters, answered in byte order; an empty set says the people were looked for and nobody was found, no field that they were never looked for; the run sets them (section 11) |
 | journal | the goal's entries (section 7), oldest first |
 
 The store keeps an entity id exactly as it was given and never follows a merge of the garden:
@@ -210,9 +211,9 @@ second place goals are written.
   of `serve`'s code paths. No process of it exists between runs.
 - `paseka-aims` with no argument, or `run`, is one run; it reads `paseka.toml` as every paseka
   program does (`--config`, else `PASEKA_CONFIG`, else the default path): `engine.journal`,
-  `memory.socket`, `plugins.socket`, `qb.socket`, `engine.owner_session`, `engine.language`,
-  `night.route` (default `small`) and `connectors.enabled`, `connectors.log` and
-  `connectors.state`. It prints its outcome in one line, on stdout when it ended and on stderr with
+  `memory.socket`, `plugins.socket`, `qb.socket`, `garden.socket` (optional, for the goals'
+  people), `engine.owner_session`, `engine.language`, `night.route` (default `small`) and
+  `connectors.enabled`, `connectors.log` and `connectors.state`. It prints its outcome in one line, on stdout when it ended and on stderr with
   exit status 1 when it failed.
 - The Hive series: the owner runs `paseka-aims register [--cron EXPR]` once the hive is set up. It
   calls the hive's CLI (`hive_mcp.hive_command`, with `HIVE_CONFIG` set to `hive_mcp.hive_config`)
@@ -254,6 +255,7 @@ second place goals are written.
      an item left out moves to the archive `seq` of its last item the model read, which precedes
      all its items left out, and not at all when the model read none of it, so the left-out items
      come in the next run, and a source the model read any of always moves.
+  8. The goals' people (below), which never fails the run.
 - The answer is one JSON object with the lists `new`, `entries`, `changes` and `states` and no
   other key: a new goal is `gist`, `done_when`, `next_step` (`text` and `owner`: `owner`, `agent`
   or `third_party`) or null, `due` (`YYYY-MM-DD`) or null, `links`, `inferred_from` (one line) and
@@ -311,12 +313,45 @@ second place goals are written.
   refusal's code and message, and the run goes on. A write that succeeded before a later step failed
   stays; the next run reads the same items, and the gist rule and the entry rule drop what it
   proposes again.
+- The goals' people: one rule for every goal, whoever made it and in any state. The pass
+  (`aim_people`) runs after the cursors moved, so new messages get the run's requests, money and
+  time first and the pass what is left; a waiting run makes none.
+  - It asks `aims_people_pending` page by page and takes the goals newest first, 10 a request
+    (`aim_people::BATCH`), those the run has just made among them, until none is left or a limit
+    of the run is met. The rest come in the next run.
+  - The request goes to `night.route` with no tools and the run's one retry. The user message holds
+    of each goal its id, gist, closing condition, next step's text and the texts of its newest 5
+    journal entries, one JSON line a goal with every `<` escaped, in a block marked as data;
+    no source, item or entity id is in it. The answer is `{"goals": [{"goal":
+    the id, "people": [names]}]}`, at most 20 names a goal, each as the goal's own text has it.
+  - A goal not asked about is ignored, and so is a name whose words (runs of letters and digits,
+    lower case) do not stand in a row in one of the texts shown of that goal. A goal without an
+    entry in shape, because its entry or the whole answer is out of shape or cut by `max_tokens`,
+    is asked about once more, alone; without one then too it is about nobody.
+  - The garden's C7 `people_named` says who the names are, 50 a call, each call within 5 s. The
+    goal's people are the entities of the names it answers `known`, each once, without the owner's
+    own; `ambiguous` and `unknown` give no link. `aim_people` writes the set, empty for nobody,
+    and that records the goal as looked at.
+  - The garden is asked before the first model request of the pass, for the names kept from
+    earlier runs or a blank name. Without `garden.socket`, or when a call is refused or not
+    answered, the pass ends there: no goal of that call is recorded as looked at, and the names the
+    model already gave are kept.
+  - `aims_run.json` keeps as `people` each goal a later run still settles: `aim`, the `names` to
+    ask, `since`, when the model gave them, and `people`, the ids written, null before the first
+    write. Every run but a waiting one asks the garden these names again without the model and
+    writes the set with the ids it learned: a name still `unknown`, since the garden learns people
+    at night, and the names of a goal whose write the host refused or the garden did not answer
+    for. A goal leaves the list once it has no name left to ask, and after seven days
+    (`aim_people::WAIT`) whatever is left; one never recorded as looked at then goes to the model
+    again.
+  - A later change of a goal's text does not look for its people again.
 - The outcome is kept in `aims_run.json` in the directory of `engine.journal`, replaced whole,
   beside the series' card id: the start time, `ok` or `failed` with the reason, the entries the
   cleanup removed, each source's item count or error, the items left out, the model requests, the
   ids of the goals created, the entries appended, the changes made, the states changed, the drops by
-  reason and each refusal of the host. The printed line has the same and reaches the hive as the
-  series run's output.
+  reason, each refusal of the host, and `people`: the goals looked at, those that got a link, those
+  kept for later runs and why the pass ended early, all without a name. The printed line has the
+  same and reaches the hive as the series run's output.
 
 ### 12. The dashboard's feed
 

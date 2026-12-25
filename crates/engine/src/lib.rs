@@ -8,6 +8,7 @@
 
 pub mod agent;
 pub mod aim_explore;
+pub mod aim_people;
 pub mod aim_run;
 pub mod aim_sources;
 pub mod archive;
