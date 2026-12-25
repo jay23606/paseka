@@ -273,7 +273,7 @@ window.PasekaCalendar = (function () {
   // The link into a plugin's tab on `day`.
   function pluginHref(plugin, day) { return '#/tab/' + encodeURIComponent(plugin) + (day ? '?day=' + day : ''); }
 
-  // Each answered layer of `day`: its value, its lines and the link into its plugin.
+  // Each answered layer of the past day `day`: its value, its lines and the link into its plugin.
   function dayRecords(day, rows, today) {
     const own = rows.filter(function (row) { return !row.place && DAY_PAGE_OFF.indexOf(row.id) < 0; });
     if (!own.length) return h('p.empty', { text: t('cal_no_layers') });
@@ -281,7 +281,7 @@ window.PasekaCalendar = (function () {
       const cell = row.cells[day];
       const text = cellText(cell);
       const lines = cell && Array.isArray(cell.lines) ? cell.lines : [];
-      return h('li.cal-rec.' + (day < today ? tone(cell, day, today) : todayTone(cell)), null,
+      return h('li.cal-rec.' + tone(cell, day, today), null,
         h('span.cal-rec-n', { text: row.label }),
         h('span.cal-rec-v', null, text || t('cal_none'), text && row.unit ? h('small', { text: ' ' + row.unit }) : null),
         h('span.cal-rec-x', { text: lines.join(' · ') }),

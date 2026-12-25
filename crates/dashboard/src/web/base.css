@@ -82,6 +82,7 @@ main:focus, main:focus-visible { outline: none; }
 .notice { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel2); }
 .main > .notice { margin: 0; }
 .notice-warn { border-color: var(--warn); }
+.read-failed .btn { margin-top: 6px; }
 .warn { color: var(--warn); font-weight: 700; font-size: 15px; line-height: 1.35; }
 pre.command { margin: 0; padding: 10px 12px; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-small); }
 
@@ -541,8 +542,8 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 .today-cols, .today-left, .today-right { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; align-content: start; }
 .cal-tile-value small, .cal-rec-v small { font-size: 13px; font-weight: 400; color: var(--muted); }
 .h2-note { font-weight: 400; color: var(--muted); }
-.plain-list > .today-goal { display: block; }
-.today-goal-title { font-weight: 600; }
+.plain-list > :is(.today-goal, .meeting) { display: block; }
+.today-goal-title, .meeting-title { font-weight: 600; }
 .due { font-size: 12px; padding: 1px 8px; border-radius: 99px; background: var(--panel2); color: var(--muted); white-space: nowrap; }
 .due-today { background: var(--warn-bg); color: var(--warn); }
 .due-tomorrow { color: var(--ink); }
@@ -551,7 +552,6 @@ button.card-face:hover .card-title { text-decoration: underline; text-underline-
 /* ---------- Goals: a card opens in place ---------- */
 .aims-top:empty { display: none; }
 .aims-top > .notice { margin: 0; }
-.aims-failed .btn { margin-top: 6px; }
 .aims-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; align-items: start; }
 .aims-looks_done { border-color: var(--warn); }
 .aims-ask { margin-bottom: 8px; }

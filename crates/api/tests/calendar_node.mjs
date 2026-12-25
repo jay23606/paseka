@@ -104,6 +104,7 @@ const routes = {
       sources: ['chat', 'plugin'], generated_at: 1797379200, generated_local: '2026-12-17 03:00', model: 'qb/night' } } };
   },
   'GET /api/days/2026-12-15/summary': function () { return { body: { day: '2026-12-15', state: 'pending' } }; },
+  ['GET /api/days/' + TODAY + '/meetings']: function () { return { body: { date: TODAY, state: 'connected', meetings: [], more: false } }; },
   'GET /api/days': function (query) {
     asked.push(query);
     if (daysAnswer) return daysAnswer(query);

@@ -20,8 +20,8 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 /// name in a refusal's words.
 ///
 /// # Errors
-/// `unavailable` when the daemon does not answer or runs as another uid, `internal` for an answer
-/// over [`MAX_ANSWER`].
+/// `unavailable` when the daemon does not answer, closes the connection without an answer or runs
+/// as another uid, `internal` for an answer over [`MAX_ANSWER`].
 pub fn post(socket: &Path, daemon: &str, method: &str, body: &Value) -> Result<Vec<u8>, Refusal> {
     let unavailable =
         |e: io::Error| Refusal::new("unavailable", format!("the {daemon} does not answer: {e}"));
@@ -57,6 +57,12 @@ pub fn post(socket: &Path, daemon: &str, method: &str, body: &Value) -> Result<V
         .take(MAX_ANSWER + 1)
         .read_to_end(&mut answer)
         .map_err(unavailable)?;
+    if answer.is_empty() {
+        return Err(Refusal::new(
+            "unavailable",
+            format!("the {daemon} does not answer: it closed the connection"),
+        ));
+    }
     if u64::try_from(answer.len()).unwrap_or(u64::MAX) > MAX_ANSWER {
         return Err(Refusal::new(
             "internal",

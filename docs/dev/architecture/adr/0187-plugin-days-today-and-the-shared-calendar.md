@@ -62,14 +62,16 @@ must compute nothing of a plugin's domain (`crates/api/AGENTS.md`).
    The sections are on top (ADR-0130 section 5); the calendar is linked
    from Today and a plugin's page from Plugins. Today (`#/`) is the date, the one-line summary, the four
    tiles of today's cells, the week matrix of the seven days ending today, "Waiting for you", today's
-   meetings (an empty state until a calendar connector exists) and the goals of `GET /api/home`
-   (ADR-0189). A tile shows the value, the goal's text and a bar, full at the goal's lower bound, else
+   meetings (`GET /api/days/<day>/meetings`, ADR-0194 section 3) and the goals of `GET /api/home`
+   (ADR-0189). The meetings load by themselves; a calendar that is not connected, a day without
+   meetings and a failed read, a refusal of the route included, each have their own words.
+   A tile shows the value, the goal's text and a bar, full at the goal's lower bound, else
    at its upper one; without a goal or a value it has no bar. Today is running, so a tile is green for
    `met` and never amber. The tiles and the matrix read one answer; the week setting and the layer
    filter are the calendar's own and do not change Today. From 1100 px the matrix and the questions are
    on the left, the meetings and the goals on the right; below that "Waiting for you" comes before the
-   matrix. A refused plugin, a failed `days`, refused questions and refused goals are each a line of
-   their own that leaves the other blocks. Calendar (`#/calendar/week/<day>`,
+   matrix. A refused plugin, a failed `days`, refused questions, refused proposals and refused goals are
+   each a line of their own that leaves the other blocks. Calendar (`#/calendar/week/<day>`,
    `#/calendar/month/<YYYY-MM>`) is the matrix and the month grid with a layer filter, arrows and
    "Today"; a past day opens the day page (`#/day/<day>`), which shows each layer's cell and lines with a link into the plugin's page on
    that day. Plugins shows the first layer of each plugin as Today's tiles do (ADR-0130 section 5), and

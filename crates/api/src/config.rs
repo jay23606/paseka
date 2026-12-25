@@ -37,7 +37,7 @@ pub struct Settings {
     /// the agents' board and Home's "done today" and "next" read its `board --json`.
     pub hive: Option<HiveCli>,
     /// The engine's C6 socket of `engine.c6_socket`, when it is set: the core's prompts
-    /// (ADR-0138).
+    /// (ADR-0138), the day summaries (ADR-0188) and the day's meetings (ADR-0194).
     pub engine: Option<PathBuf>,
     /// The garden's C7 socket of `garden.socket`, when it is set: the people (ADR-0130 section 4).
     pub garden: Option<PathBuf>,
