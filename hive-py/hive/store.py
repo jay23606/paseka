@@ -494,9 +494,9 @@ def added_columns():
 
 
 def earlier_indexes(conn):
-    """The names of the store's indexes that hold a definition of EARLIER_INDEXES."""
-    have = conn.execute("SELECT name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL").fetchall()
-    return [name for name, sql in have if ' '.join(sql.split()) in EARLIER_INDEXES.get(name, ())]
+    """{name: its table} of the store's indexes that hold a definition of EARLIER_INDEXES."""
+    have = conn.execute("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL").fetchall()
+    return {name: table for name, table, sql in have if ' '.join(sql.split()) in EARLIER_INDEXES.get(name, ())}
 
 
 def upgrade(conn):
@@ -504,8 +504,13 @@ def upgrade(conn):
     its earlier_indexes anew. No row changes, and a stop part way leaves the store as it was. An older store stays as it
     is."""
     lack = lacking(conn)
-    if not set(lack) <= added_columns() or not (lack or earlier_indexes(conn)):
+    earlier = earlier_indexes(conn)
+    if not set(lack) <= added_columns() or not (lack or earlier):
         return
+    for table in earlier.values():
+        # CREATE INDEX reads every page of the table. Read them into the page cache before the write lock: from a busy
+        # disk they take minutes, longer than the BUSY_TIMEOUT_S every other writer waits.
+        conn.execute(f'SELECT count(*) FROM {table} NOT INDEXED').fetchone()
     with tx(conn):
         for table, column, definition in ADDED_COLUMNS:
             # Under the write lock: another opener of the same store may have added it first.

@@ -217,6 +217,8 @@ event, looked up by run id, would count the new reviewer as stopped too.
    - No row changes: the migration touches the schema only.
    - The drop, the create and any column the new definition needs are one transaction, so a process
      killed part way leaves the store as it was and the next `connect` starts over.
+   - The table's pages are read before the write lock is taken. Making an index reads the whole table,
+     and from a cold cache on a busy disk that takes minutes, longer than the 30 s the other writers wait.
    - The index keeps its name, so the hive of an earlier release, which looks for it by name, still
      opens the store.
    - Only a definition an earlier release made (`store.EARLIER_INDEXES`) is replaced; one the running

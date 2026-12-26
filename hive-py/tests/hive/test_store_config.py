@@ -194,6 +194,24 @@ def test_the_upgrade_changes_the_reviewer_index_and_no_row_and_one_reviewer_stil
     assert schema(db) == after
 
 
+def test_the_upgrade_reads_the_table_before_it_takes_the_write_lock(tmp_path, monkeypatch):
+    """Making the index reads the whole table, minutes from a busy disk: under the lock only pages already read."""
+    ran = []
+
+    class Recorded(store.Connection):
+        def execute(self, sql, *args):
+            ran.append((sql.split('(')[0], self.in_transaction))
+            return super().execute(sql, *args)
+    monkeypatch.setattr(store, 'Connection', Recorded)
+    db = reviewed_store(tmp_path / 'hive.db')
+    store.connect(db).close()
+    read = ran.index(('SELECT count', False))
+    assert read < ran.index(('BEGIN IMMEDIATE', False)) < ran.index(('CREATE UNIQUE INDEX runs_reviewer_claim ON runs', True))
+    ran.clear()
+    store.connect(db).close()  # an upgraded store is not read again
+    assert not {'SELECT count', 'BEGIN IMMEDIATE'} & {sql for sql, _ in ran}
+
+
 def test_a_store_with_the_columns_but_the_earlier_index_gets_the_index(tmp_path):
     db = alpha9_store(tmp_path / 'hive.db', *UPGRADE[:-2])
     store.connect(db).close()
