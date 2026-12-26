@@ -3,6 +3,8 @@
 //! an entry of a chronicle, a section under a dated heading and an object of a JSON file each have
 //! the date written there, and a daily note the day it is named for.
 
+use std::path::Path;
+
 use crate::night::inventory::{WHEN, chat_time, name_period};
 
 const DAY: f64 = 86_400.0;
@@ -15,7 +17,9 @@ const SEPARATOR: usize = 7;
 pub fn line_dates(text: &str, name: &str, saved: Option<f64>) -> Vec<Option<f64>> {
     let lines: Vec<&str> = text.lines().collect();
     let past = |at: &f64| saved.is_none_or(|saved| *at <= saved + DAY);
-    let json = text.trim_start().starts_with(['{', '[']) || file(name).ends_with(".json");
+    let extension = Path::new(file(name)).extension();
+    let json = text.trim_start().starts_with(['{', '['])
+        || extension.is_some_and(|e| e.eq_ignore_ascii_case("json"));
     let mut dates = if json {
         objects(&lines, past)
     } else {
@@ -110,7 +114,8 @@ fn row_time(line: &str) -> Option<f64> {
         return None;
     }
     let line = line.strip_suffix(',').unwrap_or(line);
-    let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(line).ok()?;
+    let object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(line.as_bytes()).ok()?;
     WHEN.iter()
         .find_map(|key| chat_time(object.get(*key)?.as_str()?))
 }
