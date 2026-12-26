@@ -2303,6 +2303,9 @@ class Dispatcher:
                 prompt += f'\n\n{heads.NO_ROOT_NOTE}'
             bypass = self.urgent_bypass(self.active_runs(cur['lane']), lane.slots) if urgent else None
             try:
+                if role == 'reviewer':  # those the overload stop ended leave the round's one place to this one
+                    self.conn.execute(f"""UPDATE runs AS r SET replaced=1 WHERE card_id=? AND round=? AND role='reviewer'
+                                          AND replaced IS NULL AND {api.OVERLOAD_REQUEUED}""", (c['id'], round_no))
                 rcur = self.conn.execute("""INSERT INTO runs(card_id,round,role,vendor,model,effort,step,task_type,prompt,status,started_at,run_dir,member,report_file)
                                             VALUES(?,?,?,?,?,?,?,?,?,'starting',?,?,?,?)""",
                                          (c['id'], round_no, role, vendor, head['model'], head['effort'], c['step'],

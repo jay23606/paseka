@@ -272,8 +272,9 @@ this admission) stops the newest urgent-lane head run before the next launch
 ends its card goes back to the queue with its workspace, round and feedback (event
 `overload_requeue`): a worker's card to `queued` for a worker of the same round, whose
 prompt says an earlier head of the round was stopped, a reviewer's card staying in `review`
-for a new reviewer. As an urgent card it starts again before any ordinary card once the
-count is below the limit. Ordinary runs and panel members are never stopped by this rule.
+for a new reviewer, whose claim marks the stopped run `replaced`: the store holds one reviewer
+run per round that is not (index `runs_reviewer_claim`). As an urgent card it starts again
+before any ordinary card once the count is below the limit. Ordinary runs and panel members are never stopped by this rule.
 
 Turn cards. The engine registers an owner turn it detached, already running, with
 `hive.py register-turn` (C2 `hive_register_turn`, ADR-0140 section 4): under the dispatch lock

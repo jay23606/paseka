@@ -52,7 +52,7 @@ ENV_TABLES = ('head_env', 'gate_env', 'script_env')
 # by OLDEST_STORE_RELEASE or a later release. It changes only additively: a new table, index or column, which connect()
 # must then add to an existing store too, so a store of OLDEST_STORE_RELEASE keeps opening and the dispatcher of the
 # previous release, still running until an upgrade restarts it, works on a newer one. A store older than OLDEST_STORE_RELEASE lacks part of it and is refused naming its
-# file (OldStore).
+# file (OldStore). The one change that is no addition: an index of EARLIER_INDEXES is made anew under its name.
 OLDEST_STORE_RELEASE = 'v0.1.0-alpha.9'
 TABLES = f"""
 CREATE TABLE IF NOT EXISTS cards(
@@ -125,16 +125,22 @@ CREATE TABLE IF NOT EXISTS runs(
   exit_code INTEGER, outcome TEXT, verdict TEXT,
   tokens_in INTEGER, tokens_out INTEGER, tokens_json TEXT,
   report TEXT, report_sha256 TEXT, report_tail TEXT, error TEXT, provider_failure TEXT, member TEXT, report_file TEXT, job TEXT,
-  end_notice INTEGER);
+  end_notice INTEGER, replaced INTEGER);
 """
 
-# One active claim per card, round, role and panel member; one reviewer run per card and round.
+# One active claim per card, round, role and panel member; one reviewer run per card and round, not counting those the
+# overload stop ended and another reviewer replaced (runs.replaced, set by Dispatcher.start_run; NULL for any other run).
 CLAIM_INDEXES = """
 CREATE UNIQUE INDEX IF NOT EXISTS runs_member_active_claim ON runs(card_id, round, role, COALESCE(member, ''))
                     WHERE status IN ('starting','running');
 CREATE UNIQUE INDEX IF NOT EXISTS runs_reviewer_claim ON runs(card_id, round, role)
-                    WHERE role='reviewer';
+                    WHERE role='reviewer' AND replaced IS NULL;
 """
+# The indexes of SCHEMA that a store of OLDEST_STORE_RELEASE or later may hold with another definition, as {name:
+# (definitions, each on one line)}: connect makes them anew (ADR-0068, the amendment on indexes). A definition not named
+# here is a newer release's and stays.
+EARLIER_INDEXES = {'runs_reviewer_claim': (
+    "CREATE UNIQUE INDEX runs_reviewer_claim ON runs(card_id, round, role) WHERE role='reviewer'",)}
 
 # Every dispatcher tick (10 s) reads these. Without them each tick scanned runs, cards, outbox and the
 # overflow pages of every series instance (~100 MB of page reads, ~1 s CPU).
@@ -177,7 +183,8 @@ CREATE INDEX IF NOT EXISTS reminders_open ON reminders(state) WHERE state IN ('d
 
 SCHEMA = TABLES + CLAIM_INDEXES + TICK_INDEXES + BOARD_INDEXES + ROTATION_INDEXES + OUTBOX_INDEXES + REMINDERS
 # The columns of SCHEMA a store of OLDEST_STORE_RELEASE lacks, as (table, column, definition): connect adds them.
-ADDED_COLUMNS = (('cards', 'privileged', 'INTEGER NOT NULL DEFAULT 0'), ('runs', 'end_notice', 'INTEGER'))
+ADDED_COLUMNS = (('cards', 'privileged', 'INTEGER NOT NULL DEFAULT 0'), ('runs', 'end_notice', 'INTEGER'),
+                 ('runs', 'replaced', 'INTEGER'))
 
 
 def load_config(path=None):
@@ -448,15 +455,15 @@ _schema = None
 
 
 def schema():
-    """({table: [column]}, [index]) of a store made from SCHEMA, in the order SCHEMA makes them, but the indexes of
-    UNIQUE and PRIMARY KEY constraints, which belong to their table; made once per process in memory."""
+    """({table: [column]}, {index: its CREATE statement}) of a store made from SCHEMA, in the order SCHEMA makes them, but
+    the indexes of UNIQUE and PRIMARY KEY constraints, which belong to their table; made once per process in memory."""
     global _schema
     if _schema is None:
         mem = sqlite3.connect(':memory:')
         mem.executescript(SCHEMA)
-        objects = mem.execute('SELECT name, type FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid').fetchall()
-        _schema = ({name: columns(mem, name) for name, kind in objects if kind == 'table'},
-                   [name for name, kind in objects if kind == 'index'])
+        objects = mem.execute('SELECT name, type, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid').fetchall()
+        _schema = ({name: columns(mem, name) for name, kind, _ in objects if kind == 'table'},
+                   {name: sql for name, kind, sql in objects if kind == 'index'})
         mem.close()
     return _schema
 
@@ -486,16 +493,32 @@ def added_columns():
     return {f'{table}.{column}' for table, column, _ in ADDED_COLUMNS}
 
 
-def add_columns(conn):
-    """Add the ADDED_COLUMNS the store lacks when they are all it lacks of SCHEMA; an older store stays as it is."""
+def earlier_indexes(conn):
+    """{name: its table} of the store's indexes that hold a definition of EARLIER_INDEXES."""
+    have = conn.execute("SELECT name, tbl_name, sql FROM sqlite_master WHERE type='index' AND sql IS NOT NULL").fetchall()
+    return {name: table for name, table, sql in have if ' '.join(sql.split()) in EARLIER_INDEXES.get(name, ())}
+
+
+def upgrade(conn):
+    """Bring a store that lacks nothing of SCHEMA but ADDED_COLUMNS to it, in one transaction: add those columns and make
+    its earlier_indexes anew. No row changes, and a stop part way leaves the store as it was. An older store stays as it
+    is."""
     lack = lacking(conn)
-    if not lack or not set(lack) <= added_columns():
+    earlier = earlier_indexes(conn)
+    if not set(lack) <= added_columns() or not (lack or earlier):
         return
+    for table in earlier.values():
+        # CREATE INDEX reads every page of the table. Read them into the page cache before the write lock: from a busy
+        # disk they take minutes, longer than the BUSY_TIMEOUT_S every other writer waits.
+        conn.execute(f'SELECT count(*) FROM {table} NOT INDEXED').fetchone()
     with tx(conn):
         for table, column, definition in ADDED_COLUMNS:
             # Under the write lock: another opener of the same store may have added it first.
             if column not in columns(conn, table):
                 conn.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+        for name in earlier_indexes(conn):
+            conn.execute(f'DROP INDEX {name}')
+            conn.execute(schema()[1][name])
 
 
 def check_schema(conn, db_path):
@@ -537,8 +560,8 @@ def connect(db_path, begin_retries=0):
     """WAL connection with a 30 s busy timeout. begin_retries: extra BEGIN IMMEDIATE attempts after a
     busy timeout (nothing is written when BEGIN fails, so a retry is safe). The CLI passes 2; the
     dispatcher keeps 0 and simply retries on its next tick. A new or empty file gets SCHEMA in one
-    transaction; a store that lacks only ADDED_COLUMNS gets them (add_columns); any other store must hold all of
-    SCHEMA, else OldStore (check_schema)."""
+    transaction; a store that lacks only ADDED_COLUMNS gets them and this release's indexes (upgrade); any other store
+    must hold all of SCHEMA, else OldStore (check_schema)."""
     Path(db_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     conn = sqlite3.connect(db_path, timeout=BUSY_TIMEOUT_S, isolation_level=None, factory=Connection)
     conn.begin_retries = begin_retries
@@ -554,7 +577,7 @@ def connect(db_path, begin_retries=0):
                 for statement in SCHEMA.split(';'):
                     if statement.strip():
                         conn.execute(statement)
-    add_columns(conn)
+    upgrade(conn)
     check_schema(conn, db_path)
     return conn
 
