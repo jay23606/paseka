@@ -4,7 +4,7 @@
 //! sealed with AES-256-GCM under the key, its additional data `paseka-stash v1\0` and the name.
 //! A read refuses a `key` or `secrets.json` that is a symlink, not a regular file or open to
 //! group or other. The writes of `secrets.json` are serialised by an exclusive `flock` on the
-//! empty file `.lock`, which is made beside them and refused when it is a symlink.
+//! empty file `.lock`, which is made beside them and refused when it is a symlink or not a regular file.
 //!
 //! The key lies beside the store on the same host: this keeps the values out of plain-text
 //! files, a grep of a backup, the chat and the model's context; it does not stop root or the
@@ -278,32 +278,54 @@ impl Store {
 
     /// Holds an exclusive `flock` on `<dir>/.lock` until the returned file is dropped. The lock
     /// is taken before `secrets.json` is read, so no two writers overlap and none loses the other's
-    /// record. As in [`read_private`], a symlink is refused before the open, and the opened file
-    /// must be the one `lstat` names after it, so a link planted in between is refused too.
+    /// record. A symlink or anything but a regular file is refused before any open, as in
+    /// [`read_private`]. A missing `.lock` is created with `create_new`, which never follows a
+    /// link; an existing one is opened without `create`, and the opened file must be the one
+    /// `lstat` names, so a link or file planted in between is refused or the open starts again.
     fn lock(&self) -> Result<File, StoreError> {
         self.make_dir()?;
         let path = self.dir.join(LOCK_FILE);
         let refused = |why: &str| StoreError(format!("{}: {why}", path.display()));
-        if fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(refused("must not be a symlink"));
+        for _ in 0..READ_TRIES {
+            let file = match fs::symlink_metadata(&path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    match OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&path)
+                    {
+                        Ok(file) => file,
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(io_error(&path, &e)),
+                    }
+                }
+                Err(e) => return Err(io_error(&path, &e)),
+                Ok(named) => {
+                    if named.file_type().is_symlink() {
+                        return Err(refused("must not be a symlink"));
+                    }
+                    if !named.is_file() {
+                        return Err(refused("must be a regular file"));
+                    }
+                    let file = match OpenOptions::new().write(true).truncate(false).open(&path) {
+                        Ok(file) => file,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(io_error(&path, &e)),
+                    };
+                    let opened = file.metadata().map_err(|e| io_error(&path, &e))?;
+                    if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
+                        continue;
+                    }
+                    file
+                }
+            };
+            file.lock().map_err(|e| io_error(&path, &e))?;
+            return Ok(file);
         }
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| io_error(&path, &e))?;
-        let named = fs::symlink_metadata(&path).map_err(|e| io_error(&path, &e))?;
-        if named.file_type().is_symlink() {
-            return Err(refused("must not be a symlink"));
-        }
-        let opened = file.metadata().map_err(|e| io_error(&path, &e))?;
-        if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) {
-            return Err(refused("was replaced while it was opened"));
-        }
-        file.lock().map_err(|e| io_error(&path, &e))?;
-        Ok(file)
+        Err(refused(&format!(
+            "replaced while it was opened, {READ_TRIES} times in a row"
+        )))
     }
 
     fn make_dir(&self) -> Result<(), StoreError> {

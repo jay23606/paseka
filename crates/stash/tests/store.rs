@@ -88,6 +88,31 @@ fn a_symlinked_lock_file_is_refused_and_its_target_left_alone() {
 }
 
 #[test]
+fn a_lock_path_that_is_not_a_regular_file_is_refused_before_it_is_opened() {
+    let scratch = Scratch::new("lock-dir");
+    let dir = scratch.0.join("stash");
+    let store = Store::new(&dir);
+    store
+        .put(&secret("github_token", "", "own-value"), 1)
+        .unwrap();
+    fs::remove_file(dir.join(".lock")).unwrap();
+    fs::create_dir(dir.join(".lock")).unwrap();
+
+    let refused = format!("{}: must be a regular file", dir.join(".lock").display());
+    assert_eq!(
+        store
+            .put(&secret("other", "", "v"), 2)
+            .unwrap_err()
+            .to_string(),
+        refused
+    );
+    assert_eq!(
+        store.delete("github_token").unwrap_err().to_string(),
+        refused
+    );
+}
+
+#[test]
 fn put_get_replace_delete_and_list_keep_values_sealed_with_private_modes() {
     let scratch = Scratch::new("cycle");
     let dir = scratch.0.join("state").join("stash");
