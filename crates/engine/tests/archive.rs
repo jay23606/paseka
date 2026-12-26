@@ -739,6 +739,18 @@ fn a_lifted_hit_is_one_unprocessed_record_of_the_real_garden_however_often_it_is
 }
 
 #[test]
+fn archive_read_opens_the_ref_a_forest_hit_names_as_it_is_given() {
+    let garden = fake_garden(vec![]);
+    let archive = fake_archive(vec![]);
+    let world = World::new(&garden, &archive);
+
+    assert_eq!(
+        world.ok("archive_read", json!({"id": format!("archive:{TEXT_ID}")})),
+        world.ok("archive_read", json!({"id": TEXT_ID}))
+    );
+}
+
+#[test]
 fn archive_read_returns_a_text_original_as_text_and_a_binary_one_as_length_and_type() {
     let garden = fake_garden(vec![]);
     let archive = fake_archive(vec![]);
