@@ -535,8 +535,8 @@ paseka-hive board
 On an upgrade, `install.sh` stages the new release's hive and venv before it writes any binary,
 and runs that release's `paseka-hive migrate` on `hive.toml`. The migrate checks the config with
 the new code, makes the store when there is none and otherwise checks that it holds the new
-release's schema. The store changes only additively, so the dispatcher still running keeps working on
-it until its restart. A store made before v0.1.0-alpha.9 is refused naming the file: run
+release's schema. The store changes only in ways the previous release works with, so the dispatcher
+still running keeps working on it until its restart. A store made before v0.1.0-alpha.9 is refused naming the file: run
 v0.1.0-alpha.9's `paseka-hive migrate` on it first, or remove it to start a new store. A refused
 config or store fails the install with one `install.sh: hive: ...` line before any file in use
 changes. Then it points `current` at the new release and `previous` at the old one, and removes
