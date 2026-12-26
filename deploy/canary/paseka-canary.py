@@ -78,8 +78,8 @@ CANARY_TOML = PASEKA_CONF / "canary.toml"
 STATE = STATE_HOME / "paseka-canary"
 # What a rollback needs of the installed release, kept before the update.
 PREVIOUS = STATE / "previous"
-# Disk space left for the update itself beside those copies.
-SPARE_BYTES = 2 << 30
+# Disk space left beside those copies, for the update and for what else the host writes meanwhile.
+SPARE_BYTES = 3 << 30
 BIN = HOME / ".local/bin"
 RECORD = BIN / "paseka-install.record"
 TAG_KEEP = "canary"
