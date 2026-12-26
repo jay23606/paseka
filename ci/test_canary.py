@@ -7,6 +7,8 @@ import hmac
 import importlib.util
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -43,6 +45,37 @@ class Choose(unittest.TestCase):
         self.assertTrue(canary.newer("v0.1.1-nightly.20261213", "v0.1.0"))
         self.assertFalse(canary.newer("v0.1.0", "v0.1.1-nightly.20261212"))
         self.assertFalse(canary.newer("v0.1.0-alpha.12", "v0.1.0-alpha.12"))
+
+
+class Installed(unittest.TestCase):
+    def tag_of(self, identity: str) -> str:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(canary, "RECORD", Path(d) / "record"):
+            canary.RECORD.write_text(f"identity {identity}\n")
+            return canary.installed_tag()
+
+    def test_only_a_release_is_updated(self):
+        self.assertEqual(self.tag_of("v0.1.4-rc.1-0-g65d86a7b"), "v0.1.4-rc.1")
+        self.assertEqual(self.tag_of("v0.1.3"), "v0.1.3")
+        # The build of 2026-12-26: its cut tag would have been an older release.
+        for build in ("v0.1.4-nightly.20261225-156-g420b1b16", "v0.1.3-0-g65d86a7b-dirty"):
+            with self.assertRaisesRegex(canary.CanaryError, "is no release"):
+                self.tag_of(build)
+
+
+class Contains(unittest.TestCase):
+    def test_by_the_newest_commit_of_main_in_the_installed_one(self):
+        behind = {"v0.1.4-rc.1": 27, "v0.1.5-nightly.20261227": 0}
+
+        def github(config, path):
+            if path == "compare/main...installed?per_page=1":
+                return {"merge_base_commit": {"sha": "c0"}, "behind_by": 99}
+            return {"behind_by": behind[path.removeprefix("compare/c0...").removesuffix("?per_page=1")]}
+
+        with mock.patch.object(canary, "github", github):
+            self.assertFalse(canary.contains({}, "v0.1.4-rc.1", "installed"))
+            self.assertTrue(canary.contains({}, "v0.1.5-nightly.20261227", "installed"))
+        with mock.patch.object(canary, "github", return_value={}), self.assertRaises(canary.CanaryError):
+            canary.contains({}, "v0.1.4-rc.1", "installed")
 
 
 class Mode(unittest.TestCase):
@@ -134,33 +167,73 @@ class Doctor(unittest.TestCase):
                 self.assertEqual(canary.doctor(self.CONFIG), expected)
 
 
+def make(db: Path, version: int, text: str) -> None:
+    with sqlite3.connect(db) as c:
+        c.executescript(f"DROP TABLE IF EXISTS t; CREATE TABLE t(v{version}); INSERT INTO t VALUES('{text}'); "
+                        f"PRAGMA user_version = {version};")
+    c.close()
+
+
+def text(db: Path) -> str:
+    c = sqlite3.connect(db)
+    try:
+        return c.execute("SELECT * FROM t").fetchone()[0]
+    finally:
+        c.close()
+
+
 class Night(unittest.TestCase):
-    """``command_run`` with the host's commands replaced and the real files of ``restore``."""
+    """``command_run`` with the host's commands replaced and the real files of the rollback: a new
+    release that refuses the config, and changes the schema of the databases ``self.migrates``."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        self.data = self.home / "data"
-        self.data.mkdir()
-        (self.data / "file").write_text("new release")
-        (self.home / "db").write_text("new release")
+        self.conf, spool = self.home / "conf/paseka", self.home / "cache/paseka-backup/spool"
+        for directory in (self.conf, spool, self.home / "bin", self.home / "data"):
+            directory.mkdir(parents=True)
+        (self.conf / "paseka.toml").write_text("old = 1\n")
+        (self.home / "bin/paseka-backup").write_text("old release")
+        self.pages, self.rows, self.shipped = (self.home / "data" / n for n in ("pages.db", "rows.db", "shipped.db"))
+        for db in (self.pages, self.rows, self.shipped):
+            make(db, 1, "before")
+        shutil.copy(self.pages, spool / "pages.db")
+        (spool / "rows.db.sql").write_text("CREATE TABLE t(v1);\nINSERT INTO t VALUES('before');\nPRAGMA user_version=1;\n")
+        (spool / "manifest.json").write_text(json.dumps({"files": [
+            {"kind": "sqlite", "source": str(self.pages), "spool": "pages.db"},
+            {"kind": "sqlite", "source": str(self.rows), "spool": "rows.db.sql", "copy": "rows"},
+            {"kind": "command", "source": "x", "spool": "x"}]}))
+        (spool.parent / "litestream.yml").write_text(f'dbs:\n  - path: "{self.shipped}"\n    replicas:\n'
+                                                     '      - type: s3\n        path: "x/shipped"\n')
+        self.migrates = [self.pages, self.rows, self.shipped]
+        self.replica_fails = False
         self.installs: list[str] = []
         self.install_codes = {"v0.2.0": 0, "v0.1.0": 0}
         self.doctors = [(False, ["FAIL synthetic"]), (True, [])]
-        self.paths = [str(self.data), str(self.home / "db")]
         self.systemctl = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "", ""))
-        # A cut-short install left the engine stopped: active before the update, not after it.
-        self.active = [["paseka-hive.timer", "paseka-engine.service"], ["paseka-hive.timer"]]
+        # A cut-short install left the engine restarting in a loop: active before the update, not after it.
+        self.units = [["paseka-hive.timer", "paseka-engine.service"], ["paseka-hive.timer"],
+                      ["paseka-hive.timer", "paseka-engine.service"]]
+        self.has_code = True
         self.config = {**canary.DEFAULTS, "enabled": True, "repository": "local"}
-        backup = {"repositories": {"local": "repo"}, "keep_tags": ["canary"], "spool": self.home / "spool"}
+        backup = {"repositories": {"local": "repo"}, "keep_tags": ["canary"], "spool": spool, "replication": True}
+        real_run = canary.run
+
+        def run(command, timeout, **kwargs):
+            if command[0] == "sqlite3":
+                return real_run(command, timeout, **kwargs)
+            return self.replica_restore(command)
+
         for name, value in {
-            "HOME": self.home, "STATE": self.home / "canary", "systemctl": self.systemctl,
-            "run": self.restic_restore, "bootstrap": self.bootstrap, "log": lambda text: None,
+            "HOME": self.home, "STATE": self.home / "canary", "PREVIOUS": self.home / "canary/previous",
+            "BIN": self.home / "bin", "PASEKA_CONF": self.conf, "CACHE_HOME": self.home / "cache",
+            "systemctl": self.systemctl, "run": run, "bootstrap": self.bootstrap, "log": lambda text: None,
             "installed_tag": lambda: "v0.1.0", "github_releases": lambda config: ["v0.2.0"],
+            "contains": lambda config, target, installed: self.has_code,
             "backup_config": lambda: backup, "fetch_bootstrap": lambda config: b"",
-            "active_units": lambda: self.active.pop(0), "doctor": lambda config: self.doctors.pop(0),
-            "take_snapshot": lambda *args: {"id": "0123456789", "paths": self.paths},
+            "units_in": lambda states: self.units.pop(0), "doctor": lambda config: self.doctors.pop(0),
+            "take_snapshot": lambda *args: {"id": "0123456789"}, "release_older": lambda *args: None,
         }.items():
             patch = mock.patch.object(canary, name, value)
             patch.start()
@@ -168,42 +241,59 @@ class Night(unittest.TestCase):
 
     def bootstrap(self, config, tag, script):
         self.installs.append(tag)
+        if tag == "v0.2.0":
+            (self.conf / "paseka.toml").write_text("old = 1\nnew = 2\n")
+            (self.home / "bin/paseka-backup").write_text("new release")
+            for db in (self.pages, self.rows, self.shipped):
+                make(db, 2 if db in self.migrates else 1, "after")
         code = self.install_codes[tag]
         if isinstance(code, Exception):
             raise code
         return subprocess.CompletedProcess([], code, "", "")
 
-    def restic_restore(self, command, timeout):
-        """``paseka-backup restore``: the snapshot's paths under the target directory."""
-        target = Path(command[3])
-        for path in self.paths:
-            restored = target / path.lstrip("/")
-            restored.parent.mkdir(parents=True, exist_ok=True)
-            if Path(path).is_dir():
-                restored.mkdir()
-                (restored / "file").write_text("snapshot")
-            else:
-                restored.write_text("snapshot")
+    def replica_restore(self, command):
+        """``paseka-backup replica-restore DB OUTPUT TIME``, of the old release on the old config."""
+        self.assertEqual((command[1], command[2]), ("replica-restore", str(self.shipped)))
+        self.assertEqual(Path(command[0]).read_text(), "old release")
+        self.assertEqual((self.conf / "paseka.toml").read_text(), "old = 1\n")
+        if self.replica_fails:
+            raise canary.CanaryError("no matching backups found")
+        make(Path(command[3]), 1, "before")
         return subprocess.CompletedProcess(command, 0, "", "")
 
     def night(self) -> tuple[int, dict]:
         code = canary.command_run(self.config, "nightly", False)
         return code, json.loads((self.home / "canary/last.json").read_text())
 
-    def started(self) -> list[str]:
-        return [u for call in self.systemctl.call_args_list if call.args[0] == "start" for u in call.args[1:]]
+    def calls(self, verb: str) -> list[str]:
+        return [u for call in self.systemctl.call_args_list if call.args[0] == verb for u in call.args[1:]]
 
-    def texts(self) -> tuple[str, str]:
-        return (self.data / "file").read_text(), (self.home / "db").read_text()
+    def texts(self) -> list[str]:
+        return [text(db) for db in (self.pages, self.rows, self.shipped)]
 
-    def test_a_red_doctor_restores(self):
+    def test_a_release_without_the_installed_code_is_not_installed(self):
+        self.has_code = False
+        code, report = self.night()
+        self.assertEqual((code, report["outcome"], self.installs), (0, "unchanged", []), report)
+
+    def test_a_red_doctor_rolls_back(self):
         code, report = self.night()
         self.assertEqual((code, report["outcome"]), (0, "restored"), report)
         self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
-        self.assertEqual(self.texts(), ("snapshot", "snapshot"))
-        self.assertEqual(self.started(), ["paseka-engine.service", "paseka-hive.timer"])
+        self.assertEqual((self.conf / "paseka.toml").read_text(), "old = 1\n")
+        self.assertEqual(self.texts(), ["before"] * 3)
+        self.assertEqual([text(p) for p in sorted(self.home.glob("data/*.before-restore-*"))], ["after"] * 3)
+        self.assertEqual(len(list(self.home.glob("conf/paseka.before-restore-*"))), 1)
+        self.assertEqual(self.calls("stop"), ["paseka-hive.timer", "paseka-engine.service"])
+        self.assertEqual(self.calls("start"), ["paseka-engine.service", "paseka-hive.timer"])
 
-    def test_an_install_that_fails_or_does_not_end_restores(self):
+    def test_a_database_whose_schema_stayed_keeps_what_was_written_since(self):
+        self.migrates = [self.shipped]
+        code, report = self.night()
+        self.assertEqual((code, report["outcome"]), (0, "restored"), report)
+        self.assertEqual(self.texts(), ["after", "after", "before"])
+
+    def test_an_install_that_fails_or_does_not_end_rolls_back(self):
         for failure in (1, 124, canary.CanaryError("sudo: timed out")):
             with self.subTest(failure=failure):
                 self.setUp()
@@ -214,40 +304,28 @@ class Night(unittest.TestCase):
                 self.assertIn("its install failed", report["summary"])
                 self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
 
-    def test_a_move_that_fails_is_undone_and_the_units_start(self):
-        rename = Path.rename
-
-        def failing(source, to):
-            if "paseka-canary-restore-" in str(source) and to == self.home / "db":
-                raise OSError(18, "Invalid cross-device link")
-            return rename(source, to)
-
-        with mock.patch.object(Path, "rename", failing):
-            code, report = self.night()
-        self.assertEqual((code, report["outcome"]), (1, "restore-failed"), report)
-        self.assertEqual(self.texts(), ("new release", "new release"))
-        self.assertEqual(list(self.home.glob("*.before-restore-*")), [])
-        self.assertEqual(self.installs, ["v0.2.0"])
-        self.assertEqual(self.started(), ["paseka-engine.service", "paseka-hive.timer"])
-
-    @unittest.skipIf(os.getuid() == 0, "root may replace every path")
-    def test_a_path_of_root_stays_in_the_restored_directory(self):
-        system = self.home / "etc"
-        (system / "qb").mkdir(parents=True)
-        (system / "qb/file").write_text("root's")
-        self.paths.insert(0, str(system / "qb"))
-        system.chmod(0o555)
-        self.addCleanup(system.chmod, 0o755)
+    def test_a_database_that_cannot_be_put_back_leaves_the_rest_rolled_back(self):
+        self.replica_fails = True
         code, report = self.night()
-        self.assertEqual((code, report["outcome"]), (0, "restored"), report)
-        self.assertEqual((system / "qb/file").read_text(), "root's")
-        self.assertEqual(self.texts(), ("snapshot", "snapshot"))
-        self.assertTrue([s for s in report["steps"] if s.startswith("left in ") and s.endswith(f": {system / 'qb'}")])
+        self.assertEqual((code, report["outcome"]), (1, "restore-failed"), report)
+        self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
+        self.assertEqual(self.texts(), ["before", "before", "after"])
+        self.assertTrue([s for s in report["steps"] if s.startswith(f"could not put back {self.shipped}")])
 
-    def test_a_script_that_cannot_be_downloaded_changes_nothing(self):
-        with mock.patch.object(canary, "fetch_bootstrap", side_effect=canary.CanaryError("cannot download")):
-            code, report = self.night()
-        self.assertEqual((code, report["outcome"], self.installs), (1, "failed", []))
+    def test_a_green_update_keeps_nothing(self):
+        self.doctors = [(True, [])]
+        code, report = self.night()
+        self.assertEqual((code, report["outcome"], self.installs), (0, "updated", ["v0.2.0"]), report)
+        self.assertFalse((self.home / "canary/previous").exists())
+
+    def test_what_a_rollback_would_lack_stops_the_update(self):
+        for where, name, fake in ((shutil, "disk_usage", mock.Mock(return_value=mock.Mock(free=0))),
+                                  (canary, "fetch_bootstrap", mock.Mock(side_effect=canary.CanaryError("no answer")))):
+            with self.subTest(name=name):
+                self.setUp()
+                with mock.patch.object(where, name, fake):
+                    code, report = self.night()
+                self.assertEqual((code, report["outcome"], self.installs), (1, "failed", []), report)
 
 
 if __name__ == "__main__":

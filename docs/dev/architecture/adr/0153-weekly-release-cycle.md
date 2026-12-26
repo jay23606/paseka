@@ -321,6 +321,17 @@ a green update gives the older `canary` snapshots back to the retention. The mor
 `task_result` event signed with the inbox's `producer.key`, published only after a night that
 updated, restored or failed; no new event kind is needed.
 
+**The canary's rollback** (changed on 2026-12-26, issue #1363). The canary takes only a release that
+has the code of `main` the installed one has (GitHub's comparison, from the newest commit of `main`
+in the installed release), and only over a release: a build between two releases cannot be
+installed again by tag. A red night no longer restores the whole snapshot. That needed the new
+release's `paseka-backup` to read the config, room for a second copy of the state directory, and,
+with replication on, it brought back a state directory without the replicated databases. The run
+now keeps the installed `paseka-backup`, the config directory and the backup run's copies of the
+databases before it updates. A rollback puts the config back, and each database whose schema the
+update changed, a replicated one by `paseka-backup replica-restore`, then installs the previous
+release. What was written since to every other file stays. The snapshot is for a rollback by hand.
+
 ## Amendment 2026-12-13: the bot pushes with the org's GitHub App
 
 The owner's decision in chat on 2026-12-13 (msg 19432). It replaces the paragraph **Tokens** of
