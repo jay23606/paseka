@@ -81,9 +81,16 @@ bounds what a night reads and changes nothing else. The template of a new instal
    dates each fact by its message. A line of a chat export, JSON or `YYYY-MM-DD HH:MM who: text`, has its own time (without an offset it is
    read as UTC); a line without one takes the start of the month or day its file is named for
    (`2023-02.jsonl`), unless a dated line of the file lies outside that period; else it has no
-   date. The time of the file, the day it was saved or unpacked, is never the time of a line, and
-   the entry of a chat export counts in its group's span by its first message. A fact whose message
-   has no date is observed when it starts; without a start of its own it is dropped and counted in
+   date. Any other document is read in blocks of one date the document gives
+   (`night/document.rs`): that of the dated list item, table row or paragraph a line belongs to, else
+   of its heading, else of the JSON object it stands in, else of the front matter or the day or month
+   the file is named for; a date later than the file is a plan and dates nothing. The prompt shows a
+   block without one as undated, so the model cannot start a fact on the day the file was saved, and
+   its fact counts as observed by that day, the latest the block can have been written (amended
+   2026-12-26: until then every block had the time of its file).
+   The time of the file, the day it was saved or unpacked, is never the time of a line, and
+   the entry of a chat export counts in its group's span by its first message. A fact of a chat line
+   without a date is observed when it starts; without a start of its own it is dropped and counted in
    `screened_undated`, since the garden would date it by its clock (amended 2026-12-25: until then
    every line had the time of its file). A candidate marked `ended`, a state the line tells as over
    ("lived there"), ends at the latest at the time of its line, so it is history and never the

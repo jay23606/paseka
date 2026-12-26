@@ -28,6 +28,7 @@ use super::{
 };
 use crate::night::PACK_ANSWER_TOKENS;
 use crate::night::client::{Archive, Garden, LIST_PAGE, runs};
+use crate::night::document;
 use crate::night::extract::{
     self, About, CallError, Candidate, History, Model, QUEUE_SYSTEM, Reply,
 };
@@ -975,19 +976,18 @@ impl Night<'_> {
                 continue;
             };
             let retold = candidate.retold || job.retelling;
-            let Some(mut request) = self.request(candidate, &message.id, message.at, retold) else {
+            let stated = message.observed();
+            let Some(mut request) = self.request(candidate, &message.id, stated, retold) else {
                 continue;
             };
             if retold {
                 request.source_kind = Some(SourceKind::Agent);
                 self.totals.retold += 1;
             }
-            self.totals
-                .age_owner(candidate, &mut request, message.at, now);
+            self.totals.age_owner(candidate, &mut request, stated, now);
             let requests = if candidate.about == About::Person {
                 let topic = candidate.topic.unwrap_or("other");
-                if matches!(topic, "preference" | "state")
-                    && people::age(&mut request, message.at, now)
+                if matches!(topic, "preference" | "state") && people::age(&mut request, stated, now)
                 {
                     self.totals.people_aged += 1;
                 }
@@ -1156,6 +1156,7 @@ impl Night<'_> {
                     id: entry.id.clone(),
                     who: entry.who.clone().unwrap_or_default(),
                     at: entry.at,
+                    saved: None,
                     text: render::cut(&entry.text, chars, entry.text_truncated == Some(true)),
                 }),
                 Shape::Document | Shape::Slice => messages.extend(lines_of(
@@ -1229,7 +1230,7 @@ impl Night<'_> {
                 });
             }
         }
-        let times: Vec<f64> = messages.iter().filter_map(|m| m.at).collect();
+        let times: Vec<f64> = messages.iter().filter_map(Message::observed).collect();
         let from = times.iter().copied().reduce(f64::min);
         let to = times.iter().copied().reduce(f64::max);
         let run = self
@@ -1797,7 +1798,7 @@ fn call_line(stock: &Stock, job: &Job) -> Value {
         "rank": group.rank,
         "messages": job.kept,
         "seqs": seqs,
-        "from": job.messages.first().and_then(|m| m.at).map(zone::rfc3339_f64),
+        "from": job.messages.first().and_then(Message::observed).map(zone::rfc3339_f64),
         "attempts": job.attempt,
         "tokens_in": job.usage.0,
         "tokens_out": job.usage.1,
@@ -1926,41 +1927,48 @@ fn transcript_marked(
 }
 
 /// The lines of a document's text as messages of its item: a chat export one line per message, any
-/// other text in blocks of at most [`LINE_CHARS`] characters at line ends, each block at `at`, the
-/// file's time. The file of a chat is saved long after its messages, so its time is never theirs:
-/// a line without a time of its own is dated by [`undated_from`], else not at all.
+/// other text in blocks of at most [`LINE_CHARS`] characters at line ends, each of one date the
+/// document gives ([`document::line_dates`]). The file, saved at `at`, is saved or unpacked long
+/// after its lines, so its time is never theirs: a chat line without a time of its own is dated by
+/// [`undated_from`], else not at all, and a block without one is only known to be written by then.
 fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<Message> {
-    let message = |who: &str, at, text| Message {
+    let message = |who: &str, at: Option<f64>, saved: Option<f64>, text| Message {
         seq,
         id: id.to_owned(),
         who: who.to_owned(),
         at,
+        saved: saved.filter(|_| at.is_none()),
         text,
     };
     if let Some(lines) = inventory::compact_chat(text) {
         let undated = undated_from(name, &lines);
         return lines
             .into_iter()
-            .map(|line| message("", line.at.or(undated), line.text))
+            .map(|line| message("", line.at.or(undated), None, line.text))
             .collect();
     }
     let who = name.rsplit('/').next().unwrap_or(name);
     let mut out: Vec<Message> = Vec::new();
     let mut block = String::new();
-    let mut flush = |block: &mut String| {
+    let mut flush = |block: &mut String, date| {
         if !block.trim().is_empty() {
-            out.push(message(who, at, block.trim().to_owned()));
+            out.push(message(who, date, at, block.trim().to_owned()));
         }
         block.clear();
     };
-    for line in text.lines() {
-        if !block.is_empty() && block.chars().count() + line.chars().count() > LINE_CHARS {
-            flush(&mut block);
+    let mut date = None;
+    for (line, own) in text.lines().zip(document::line_dates(text, name, at)) {
+        let full = block.chars().count() + line.chars().count() > LINE_CHARS;
+        if !block.is_empty() && (full || own != date && !line.trim().is_empty()) {
+            flush(&mut block, date);
+        }
+        if block.is_empty() {
+            date = own;
         }
         block.push_str(line);
         block.push('\n');
     }
-    flush(&mut block);
+    flush(&mut block, date);
     out
 }
 
@@ -1969,7 +1977,7 @@ fn lines_of(text: &str, seq: u64, id: &str, at: Option<f64>, name: &str) -> Vec<
 pub(super) fn dated_lines(text: &str, name: &str, at: Option<f64>) -> Vec<(Option<f64>, String)> {
     lines_of(text, 0, "", at, name)
         .into_iter()
-        .map(|m| (m.at, m.text))
+        .map(|m| (m.observed(), m.text))
         .collect()
 }
 
@@ -2288,6 +2296,7 @@ mod tests {
             id: "i".to_owned(),
             who: "user".to_owned(),
             at: None,
+            saved: None,
             text: text.to_owned(),
         };
         let messages = [m(1, "one"), m(2, &"x".repeat(4000)), m(3, "three")];
@@ -2323,6 +2332,8 @@ mod tests {
             times(&part, "chats/7/2023-02.jsonl#p2"),
             [own, own, Some(february)]
         );
-        assert_eq!(times("A note.", "2023-02.md"), [Some(file)]);
+        assert_eq!(times("A note.", "2023-02.md"), [Some(february)]);
+        let note = &lines_of("A note.", 7, "id", Some(file), "a.md")[0];
+        assert_eq!((note.at, note.observed()), (None, Some(file)));
     }
 }

@@ -9,6 +9,7 @@
 pub mod budget;
 pub mod card_check;
 pub mod client;
+pub mod document;
 pub mod extract;
 pub mod inventory;
 pub mod judge;

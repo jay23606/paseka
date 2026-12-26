@@ -2632,6 +2632,39 @@ fn a_fact_no_source_dates_is_dropped_and_not_given_the_date_of_the_file() {
     assert_eq!(totals.screened_undated, 1);
 }
 
+/// A chronicle is saved years after what it tells: a fact is observed on the date of its entry,
+/// and one of a line without a date by the time of the file, which the prompt never shows, so the
+/// model cannot give it as the start of the fact.
+#[test]
+fn a_fact_of_a_document_is_dated_by_its_entry_and_never_starts_when_the_file_was_saved() {
+    let card = concat!(
+        "# Ada Example\n\nAda is a colleague.\n\n## Log\n",
+        "- **2021-11-29** Ada moved to Town 3.\n",
+        "- **2023-02-11** Ada moved to Town 4.\n",
+    );
+    let candidates = [
+        ada("Ada Example is a colleague.", Some(1)),
+        ada("Ada Example lives in Town 3.", Some(2)),
+        ada("Ada Example lives in Town 4.", Some(3)),
+    ];
+    let (proposed, _, prompt) = night_of_a_file("people/ada.md", card, &candidates);
+    let line = "[2] 2021-11-29 00:00 ada.md: - **2021-11-29** Ada moved to Town 3.";
+    assert!(prompt.contains(line), "{prompt}");
+    assert!(!prompt.contains("2026-10-20"), "{prompt}");
+    let dates: Vec<_> = proposed
+        .iter()
+        .map(|p| (p.observed_at.unwrap(), p.valid_from))
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            (1_792_497_600.0, None),
+            (1_638_144_000.0, None),
+            (1_676_073_600.0, None)
+        ]
+    );
+}
+
 /// A person gets a card in the garden at once when a fact marks them close to the owner, else
 /// only once `person_min_facts` facts about them gathered, counted again at the end of the
 /// night; until then their facts wait in the ledger, a repeat in the same words once. An old

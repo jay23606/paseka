@@ -453,7 +453,7 @@ pub fn tokens_of(head: &str, len: u64) -> u64 {
 }
 
 /// The keys of a chat line's time.
-const WHEN: [&str; 7] = [
+pub const WHEN: [&str; 7] = [
     "d",
     "date",
     "at",
@@ -507,7 +507,8 @@ pub fn chat_line(line: &str) -> Option<ChatLine> {
 /// The Unix time of a chat line's `when`: a date, a date-time (in UTC without an offset, since an
 /// export names no zone) or a Unix time in seconds or milliseconds of 1980 to 2100; `None` for
 /// anything else.
-fn chat_time(when: &str) -> Option<f64> {
+#[must_use]
+pub fn chat_time(when: &str) -> Option<f64> {
     let when = when.trim();
     if let Ok(at) = when.parse::<f64>() {
         let at = if at >= 1e11 { at / 1e3 } else { at };
