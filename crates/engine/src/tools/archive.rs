@@ -392,7 +392,9 @@ impl ArchiveRead {
     }
 
     fn call(&self, args: &Args<'_>) -> Result<Output, String> {
+        // The refs that archive_search shows are `archive:<id>`; the archive takes the bare id.
         let id = args.str("id")?;
+        let id = id.strip_prefix("archive:").unwrap_or(id);
         let archive = self
             .archive
             .as_ref()
