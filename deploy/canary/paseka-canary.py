@@ -15,14 +15,17 @@ newer than the installed one takes a restic snapshot of the install (``paseka-ba
 then the snapshot tagged ``canary`` and ``canary-<local time>``), updates with ``deploy/bootstrap.sh
 --channel nightly --tag <release>`` and runs ``paseka doctor``. A green doctor keeps the update
 and gives the older ``canary`` snapshots back to the retention. A failed update (also one stopped
-after an hour) or a red doctor (also one that does not end) restores the snapshot as
-docs/runbooks/backup-restore.md steps 4 to 7 do (stop the units, restore into a fresh directory,
-move it into place keeping the replaced files, start the units), installs the previous release
-again with ``--tag <previous>`` and runs the doctor again. Every run writes its report to
-``<STATE_HOME>/paseka-canary/last.json``, outside the restored paths.
+after an hour) or a red doctor (also one that does not end) is rolled back with what the run kept
+of before the update in ``<STATE_HOME>/paseka-canary/previous``, so it needs nothing of the new
+release: the units stopped, the config directory put back, each database whose schema the new
+release changed put back from its copy of before the update, the replaced files kept, the previous release installed again with ``--tag <previous>``,
+the units started and the doctor run again. The snapshot stays for a rollback by hand. Every run
+writes its report to ``<STATE_HOME>/paseka-canary/last.json``.
 The release: on the days of ``candidate_days`` (Friday and Saturday by default, after the
 Thursday cut) the newest open release candidate ``v0.M.P-rc.N``, else the newest release GitHub
-lists that is no candidate (channel nightly's newest but for candidates). A release that is not newer than the installed one by semver is no update.
+lists that is no candidate (channel nightly's newest but for candidates). A release that is not
+newer than the installed one by semver, or that lacks code of main the installed one has, is no
+update. An installed build that is no release is not updated: a rollback could not install it again.
 ``report`` (timer ``paseka-canary-report.timer``, about 08:00): publishes the last run's report,
 once, to the owner inbox as a ``task_result`` event signed with the inbox's ``producer.key``, so
 the secretary tells the owner in the morning. A night without an update publishes nothing.
@@ -35,6 +38,7 @@ canary could not run or could not restore; 2 on a wrong command line.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import hmac
@@ -44,6 +48,7 @@ import pwd
 import re
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -71,6 +76,10 @@ CACHE_HOME = xdg("XDG_CACHE_HOME", ".cache")
 PASEKA_CONF = CONFIG_HOME / "paseka"
 CANARY_TOML = PASEKA_CONF / "canary.toml"
 STATE = STATE_HOME / "paseka-canary"
+# What a rollback needs of the installed release, kept before the update.
+PREVIOUS = STATE / "previous"
+# Disk space left beside those copies, for the update and for what else the host writes meanwhile.
+SPARE_BYTES = 3 << 30
 BIN = HOME / ".local/bin"
 RECORD = BIN / "paseka-install.record"
 TAG_KEEP = "canary"
@@ -103,7 +112,7 @@ class CanaryError(Exception):
 
 # How a step of a run fails: every one of them ends in a report, never in a traceback that leaves
 # the install as it is.
-FAILURES = (CanaryError, OSError, ValueError)
+FAILURES = (CanaryError, OSError, ValueError, sqlite3.Error)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -134,7 +143,8 @@ def newer(a: str, b: str) -> bool:
 
 
 def installed_tag() -> str:
-    """The tag of the installed build, from the identity line of the install record."""
+    """The tag of the installed release, from the identity line of the install record. A build
+    between two releases (``<tag>-<commits>-g<hash>``) has none."""
     try:
         text = RECORD.read_text(encoding="utf-8")
     except OSError as e:
@@ -142,10 +152,11 @@ def installed_tag() -> str:
     for line in text.splitlines():
         if line.startswith("identity "):
             identity = line.removeprefix("identity ").strip()
-            tag = re.sub(r"-\d+-g[0-9a-f]+(-dirty)?$", "", identity)
-            if parse(tag):
+            tag = re.sub(r"-0-g[0-9a-f]+$", "", identity)
+            if parse(tag) and not re.search(r"-\d+-g[0-9a-f]+(-dirty)?$", tag):
                 return tag
-            raise CanaryError(f"{RECORD} names the identity {identity}, of no release tag")
+            raise CanaryError(f"the installed build {identity} is no release, so a rollback could not install "
+                              "it again; install a release that has its code first")
     raise CanaryError(f"{RECORD} has no identity line")
 
 
@@ -231,6 +242,7 @@ def backup_config() -> dict:
         "spool": expand(backup.get("spool", str(CACHE_HOME / "paseka-backup/spool"))),
         "repositories": repos,
         "keep_tags": doc.get("retention", {}).get("keep_tags", []),
+        "replication": doc.get("replication", {}).get("enabled", False),
     }
 
 
@@ -282,16 +294,35 @@ def restic(backup: dict, repository: str, *args: str, timeout: float = 1800) -> 
     return done.stdout
 
 
-def github_releases(config: dict) -> list[str]:
-    url = f"{config['github_api'].rstrip('/')}/repos/{config['github_repo']}/releases?per_page=30"
+def github(config: dict, path: str) -> object:
+    url = f"{config['github_api'].rstrip('/')}/repos/{config['github_repo']}/{path}"
     request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
                                                    "User-Agent": "paseka-canary"})
-    try:
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            listed = json.load(answer)
-    except (OSError, ValueError) as e:
-        raise CanaryError(f"cannot list the releases at {url}: {e}") from e
+    # A comparison now and then answers 504 and is there a moment later.
+    for left in (2, 1, 0):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as answer:
+                return json.load(answer)
+        except (OSError, ValueError) as e:
+            if not left:
+                raise CanaryError(f"cannot read {url}: {e}") from e
+            time.sleep(10)
+
+
+def github_releases(config: dict) -> list[str]:
+    listed = github(config, "releases?per_page=30")
     return [r["tag_name"] for r in listed if isinstance(r, dict) and isinstance(r.get("tag_name"), str)]
+
+
+def contains(config: dict, target: str, installed: str) -> bool:
+    """Whether ``target`` has the code of main that ``installed`` has: main's newest commit in
+    ``installed`` is in ``target`` too. A candidate's own commits do not count: they are merges of
+    the cut and backports of main, which no nightly has under the same hash."""
+    try:
+        cut = github(config, f"compare/main...{installed}?per_page=1")["merge_base_commit"]["sha"]
+        return github(config, f"compare/{cut}...{target}?per_page=1")["behind_by"] == 0
+    except (KeyError, TypeError) as e:
+        raise CanaryError(f"GitHub's comparison of {installed} and {target} lacks {e}") from e
 
 
 def fetch_bootstrap(config: dict) -> bytes:
@@ -350,7 +381,7 @@ def doctor(config: dict) -> tuple[bool, list[str]]:
 
 
 # ---------------------------------------------------------------------------------------------
-# Snapshot and restore (docs/runbooks/backup-restore.md)
+# Snapshot and rollback
 
 
 def restic_time(text: str) -> float:
@@ -398,80 +429,122 @@ def release_older(backup: dict, repository: str, run_tag: str) -> None:
             log(f"snapshot {snap['short_id']}: tag {TAG_KEEP} removed")
 
 
-def active_units() -> list[str]:
-    """The account's active units of paseka and qb but the canary's own, timers first."""
-    done = systemctl("list-units", "--state=active", "--plain", "--no-legend", "--type=service,timer",
+def units_in(states: str) -> list[str]:
+    """The account's units of paseka and qb in ``states`` but the canary's own, timers first."""
+    done = systemctl("list-units", f"--state={states}", "--plain", "--no-legend", "--type=service,timer",
                      "paseka-*", "qb-*")
     names = [line.split()[0] for line in done.stdout.splitlines() if line.strip()]
     names = [n for n in names if not n.startswith("paseka-canary") and not n.startswith("paseka-alert@")]
     return sorted(names, key=lambda n: (not n.endswith(".timer"), n))
 
 
-def replaceable(path: Path) -> bool:
-    """Whether this account may put another file or directory in the place of ``path``."""
-    parent = path.parent
-    while not parent.exists():
-        parent = parent.parent
-    return os.access(parent, os.W_OK | os.X_OK)
+def schema(db: Path) -> tuple[int, list[str]] | None:
+    """What a migration changes of a database: ``user_version`` and the schema's statements (the
+    Hive's database keeps no version). None when it cannot be read."""
+    try:
+        with contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=30)) as c:
+            return c.execute("PRAGMA user_version").fetchone()[0], sorted(
+                sql for (sql,) in c.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL "
+                                            "AND name NOT LIKE 'sqlite_%'"))
+    except sqlite3.Error:
+        return None
 
 
-def restore(backup: dict, repository: str, snap: dict, units: list[str]) -> list[str]:
-    """Steps 4 to 6 of docs/runbooks/backup-restore.md: the units stopped, the snapshot restored
-    into a fresh directory, its paths moved into place, the replaced ones kept as
-    ``<path>.before-restore-<stamp>``. A path this account may not replace (root's, which a
-    manifest of ``backup.d`` can name) stays in the fresh directory. A move that fails undoes the
-    ones before it. Returns what it did, one line each."""
-    snapshot = snap["id"]
-    done: list[str] = []
-    if units:
-        systemctl("stop", *units, timeout=900)
-        done.append(f"stopped {len(units)} units")
+def replicated(backup: dict) -> list[Path]:
+    """The databases Litestream ships, which the backup run therefore leaves out, from the config
+    paseka-backup writes for it."""
+    if not backup["replication"]:
+        return []
+    path = CACHE_HOME / "paseka-backup/litestream.yml"
+    found = re.findall(r'^  - path: (".*")$', path.read_text(encoding="utf-8"), re.MULTILINE)
+    if not found:
+        raise CanaryError(f"{path} names no database, but replication is on")
+    return [Path(json.loads(p)) for p in found]
+
+
+def keep_previous(backup: dict) -> dict[Path, tuple]:
+    """Keeps in ``previous`` what `roll_back` needs: the config directory and a
+    copy of each database, the one the backup run just made or, of a replicated one, its own: a
+    restore from the replica takes every WAL since its last snapshot, many times the database's
+    size. Returns each database's schema and its copy."""
+    shutil.rmtree(PREVIOUS, ignore_errors=True)
+    PREVIOUS.mkdir(parents=True, mode=0o700)
+    shutil.copytree(PASEKA_CONF, PREVIOUS / "config", symlinks=True)
+    shipped = replicated(backup)
+    files = [f for db in shipped for f in (db, db.with_name(f"{db.name}-wal")) if f.exists()]
+    need = sum(f.stat().st_size for f in files) + SPARE_BYTES
+    free = shutil.disk_usage(PREVIOUS).free
+    if free < need:
+        raise CanaryError(f"the copies for a rollback and the update need {need >> 20} MiB, {free >> 20} are free")
+    copies: dict[Path, Path] = {}
+    for n, db in enumerate(shipped):
+        if db.exists():
+            copies[db] = PREVIOUS / f"replicated-{n}.pages"
+            with (contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=30)) as live,
+                  contextlib.closing(sqlite3.connect(copies[db])) as copy):
+                copy.execute("PRAGMA synchronous = OFF")  # else an fsync every 2 MiB, on a slow disk
+                live.backup(copy)
+    manifest = backup["spool"] / "manifest.json"
+    try:
+        files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
+        for n, file in enumerate(files):
+            if file["kind"] == "sqlite":
+                copy = PREVIOUS / f"{n}.{file.get('copy', 'pages')}"
+                # A later backup run renames its new copy over the old one: a link keeps this one.
+                try:
+                    os.link(backup["spool"] / file["spool"], copy)
+                except OSError:
+                    shutil.copy2(backup["spool"] / file["spool"], copy)
+                copies[Path(file["source"])] = copy
+    except (KeyError, TypeError) as e:
+        raise CanaryError(f"{manifest} lacks {e}") from e
+    return {db: (was, copy) for db, copy in copies.items() if (was := schema(db)) is not None}
+
+
+def put_back(db: Path, copy: Path, stamp: str) -> None:
+    """``db`` as it was before the update; the replaced one and its companions stay beside it."""
+    part = db.with_name(f"{db.name}.canary-part")
+    part.unlink(missing_ok=True)
+    if copy.suffix == ".rows":
+        run(["sqlite3", "-bail", str(part), f'.read "{copy}"'], 7200, check=True)
+    elif copy.stat().st_nlink == 1:
+        shutil.move(copy, part)  # not the backup's too: no room for another copy is needed
+    else:
+        shutil.copy2(copy, part)
+    if schema(part) is None:
+        raise CanaryError(f"the copy of before the update, {part}, cannot be read")
+    for made in ("-wal", "-shm"):  # by that look at it
+        part.with_name(part.name + made).unlink(missing_ok=True)
+    if db.exists():
+        shutil.copymode(db, part)
+    for old in (db, *(db.with_name(db.name + s) for s in ("-wal", "-shm", "-journal")),
+                db.with_name(f".{db.name}-litestream")):
+        if old.exists():
+            old.rename(old.with_name(f"{old.name}.before-restore-{stamp}"))
+    part.rename(db)
+
+
+def roll_back(kept: dict[Path, tuple]) -> tuple[bool, list[str]]:
+    """The config directory, then each database whose schema changed since `keep_previous`, as they
+    were before the update; the units are stopped. A database that cannot be put back does not
+    keep the others from it. Whether all went well, and what it did, one line each."""
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%dT%H%M%SZ")
-    target = HOME / f"paseka-canary-restore-{stamp}"
-    restored = run([str(BIN / "paseka-backup"), "restore", repository, str(target), snapshot], 7200)
-    for line in (restored.stdout + restored.stderr).splitlines()[-8:]:
-        log(f"  {line}")
-    if restored.returncode != 0:
-        raise CanaryError(f"paseka-backup restore {repository} {snapshot}: exit {restored.returncode}")
-    spool = str(backup["spool"])
-    paths = [p for p in snap.get("paths", []) if not (p == spool or p.startswith(spool + "/"))]
-    if not paths:
-        raise CanaryError(f"snapshot {snapshot[:8]} names no path outside the spool; nothing was moved")
-    for match in re.finditer(r"^(?:moved|rebuilt) \S+ -> (\S+): integrity_check ok$",
-                             restored.stdout, re.MULTILINE):
-        source = match[1].removeprefix(str(target))
-        if not any(source == p or source.startswith(p + "/") for p in paths):
-            paths.append(source)
-    for p in paths:
-        if not (target / p.lstrip("/")).exists() and not os.path.lexists(target / p.lstrip("/")):
-            raise CanaryError(f"the restore of {snapshot} lacks {p}; nothing was moved")
-    kept = [p for p in paths if not replaceable(Path(p))]
-    paths = [p for p in paths if p not in kept]
-    if not paths:
-        raise CanaryError(f"this account may replace no path of snapshot {snapshot[:8]}; nothing was moved")
-    moves: list[tuple[Path, Path]] = []
-
-    def move(source: Path, to: Path) -> None:
-        source.rename(to)
-        moves.append((source, to))
-
-    for p in paths:
-        live = Path(p)
+    part = PASEKA_CONF.with_name(f"{PASEKA_CONF.name}.canary-part")
+    shutil.rmtree(part, ignore_errors=True)
+    shutil.copytree(PREVIOUS / "config", part, symlinks=True)
+    PASEKA_CONF.rename(PASEKA_CONF.with_name(f"{PASEKA_CONF.name}.before-restore-{stamp}"))
+    part.rename(PASEKA_CONF)
+    well, done = True, [f"put back {PASEKA_CONF}, what it replaced kept as <path>.before-restore-{stamp}"]
+    for db, (was, copy) in kept.items():
+        if schema(db) == was:
+            continue
         try:
-            for old in (p, f"{p}-wal", f"{p}-shm", f"{p}-journal"):
-                if os.path.lexists(old):
-                    move(Path(old), Path(f"{old}.before-restore-{stamp}"))
-            live.parent.mkdir(parents=True, exist_ok=True)
-            move(target / p.lstrip("/"), live)
-        except OSError as e:
-            for source, to in reversed(moves):
-                to.rename(source)
-            raise CanaryError(f"{p} could not be moved into place: {e}; the moves before it are undone") from e
-    done.append(f"restored snapshot {snapshot[:8]} of {repository}: {len(paths)} paths moved into place, "
-                f"the replaced ones kept as <path>.before-restore-{stamp}, the rest of the restore in {target}")
-    if kept:
-        done.append(f"left in {target}, not this account's to replace: {', '.join(kept)}")
-    return done
+            put_back(db, copy, stamp)
+            done.append(f"put back {db}, whose schema the update changed")
+        except FAILURES as e:
+            well = False
+            done.append(f"could not put back {db}: {e}")
+    return well, done
 
 
 def start_units(units: list[str]) -> None:
@@ -522,6 +595,8 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
             return finish("unchanged", f"runs {previous}; there is no {'open release candidate' if mode == 'candidate' else 'nightly'} to take", 0)
         if not newer(target, previous):
             return finish("unchanged", f"runs {previous}; the {mode} {target} is not newer", 0)
+        if not contains(config, target, previous):
+            return finish("unchanged", f"runs {previous}; the {mode} {target} lacks code of main it has", 0)
         report["release"] = target
         backup = backup_config()
         repository = config["repository"] or next(iter(backup["repositories"]))
@@ -533,11 +608,15 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
         if dry_run:
             return finish("dry-run", f"would update {previous} -> {target} after a snapshot of {repository}", 0)
         script = fetch_bootstrap(config)
-        before = active_units()
+        before = units_in("active")
         run_tag = f"{TAG_KEEP}-{now.strftime('%Y%m%dT%H%M%S')}"
         snap = take_snapshot(backup, repository, started, run_tag)
-        snapshot = snap["id"]
-        report["snapshot"] = snapshot
+        report["snapshot"] = snap["id"]
+        try:
+            kept = keep_previous(backup)
+        except FAILURES:
+            shutil.rmtree(PREVIOUS, ignore_errors=True)
+            raise
     except FAILURES as e:
         return finish("failed", f"no update: {e}", 1)
 
@@ -551,6 +630,7 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
     if not why:
         ok, report["doctor"] = doctor(config)
         if ok:
+            shutil.rmtree(PREVIOUS, ignore_errors=True)
             try:
                 release_older(backup, repository, run_tag)
             except FAILURES as e:
@@ -558,33 +638,36 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
             return finish("updated", f"updated {previous} -> {target}; paseka doctor passed", 0)
         report["steps"].append(f"paseka doctor failed on {target}")
         why = "paseka doctor failed"
-    # Red: the snapshot back, the previous release again. An install cut short may have left units
-    # stopped, so those of before the update are started too.
+    # Red: what was before the update. An install cut short may have left units stopped, so those of
+    # before the update are started too; one that restarts in a loop is activating, not active.
     units = before
     try:
-        active = active_units()
-        units = before + [u for u in active if u not in before]
-        report["steps"] += restore(backup, repository, snap, active)
+        units = before + [u for u in units_in("active") if u not in before]
+        running = units_in("active,activating")
+        if running:
+            systemctl("stop", *running, timeout=900)
+        well, steps = roll_back(kept)
+        report["steps"] += steps
         again = bootstrap(config, previous, script)
         report["steps"].append(f"bootstrap --tag {previous}: {exit_text(again)}")
         start_units(units)
         ok, lines = doctor(config)
-        report["steps"].append(f"paseka doctor after the restore: {'ok' if ok else 'FAIL'}")
+        report["steps"].append(f"paseka doctor after the rollback: {'ok' if ok else 'FAIL'}")
         report["doctor_after_restore"] = lines
     except FAILURES as e:
-        report["steps"].append(f"the restore failed: {e}")
-        # Whatever the restore left, the units run again rather than stay stopped.
+        report["steps"].append(f"the rollback failed: {e}")
+        # Whatever the rollback left, the units run again rather than stay stopped.
         try:
             start_units(units)
         except FAILURES as again_e:
             report["steps"].append(f"the units could not be started again: {again_e}")
-        return finish("restore-failed", f"{target} failed ({why}) and the restore of snapshot {snapshot[:8]} "
-                      f"failed too ({e}); the install needs a hand", 1)
-    if again.returncode != 0 or not ok:
-        return finish("restore-failed", f"{target} failed ({why}); snapshot {snapshot[:8]} is restored but "
-                      f"{previous} is not healthy again; the install needs a hand", 1)
-    return finish("restored", f"{target} failed ({why}); restored snapshot {snapshot[:8]} and "
-                  f"{previous}, whose doctor passes", 0)
+        return finish("restore-failed", f"{target} failed ({why}) and the rollback to {previous} failed too "
+                      f"({e}); the install needs a hand", 1)
+    if again.returncode != 0 or not ok or not well:
+        return finish("restore-failed", f"{target} failed ({why}); {previous} is installed again but not "
+                      "healthy; the install needs a hand", 1)
+    shutil.rmtree(PREVIOUS, ignore_errors=True)
+    return finish("restored", f"{target} failed ({why}); back on {previous}, whose doctor passes", 0)
 
 
 # ---------------------------------------------------------------------------------------------
