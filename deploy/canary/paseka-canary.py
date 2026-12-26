@@ -18,8 +18,7 @@ and gives the older ``canary`` snapshots back to the retention. A failed update 
 after an hour) or a red doctor (also one that does not end) is rolled back with what the run kept
 of before the update in ``<STATE_HOME>/paseka-canary/previous``, so it needs nothing of the new
 release: the units stopped, the config directory put back, each database whose schema the new
-release changed put back from its copy of before the update (the backup run's, or its Litestream
-replica), the replaced files kept, the previous release installed again with ``--tag <previous>``,
+release changed put back from its copy of before the update, the replaced files kept, the previous release installed again with ``--tag <previous>``,
 the units started and the doctor run again. The snapshot stays for a rollback by hand. Every run
 writes its report to ``<STATE_HOME>/paseka-canary/last.json``.
 The release: on the days of ``candidate_days`` (Friday and Saturday by default, after the
@@ -79,6 +78,8 @@ CANARY_TOML = PASEKA_CONF / "canary.toml"
 STATE = STATE_HOME / "paseka-canary"
 # What a rollback needs of the installed release, kept before the update.
 PREVIOUS = STATE / "previous"
+# Disk space left for the update itself beside those copies.
+SPARE_BYTES = 2 << 30
 BIN = HOME / ".local/bin"
 RECORD = BIN / "paseka-install.record"
 TAG_KEEP = "canary"
@@ -111,7 +112,7 @@ class CanaryError(Exception):
 
 # How a step of a run fails: every one of them ends in a report, never in a traceback that leaves
 # the install as it is.
-FAILURES = (CanaryError, OSError, ValueError)
+FAILURES = (CanaryError, OSError, ValueError, sqlite3.Error)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -462,19 +463,27 @@ def replicated(backup: dict) -> list[Path]:
 
 
 def keep_previous(backup: dict) -> dict[Path, tuple]:
-    """Keeps in ``previous`` what `roll_back` needs: ``paseka-backup``, the config directory and the
-    copy the backup run just made of each database. Returns each database's schema and its copy,
-    None for one that comes back from its replica."""
+    """Keeps in ``previous`` what `roll_back` needs: the config directory and a
+    copy of each database, the one the backup run just made or, of a replicated one, its own: a
+    restore from the replica takes every WAL since its last snapshot, many times the database's
+    size. Returns each database's schema and its copy."""
     shutil.rmtree(PREVIOUS, ignore_errors=True)
     PREVIOUS.mkdir(parents=True, mode=0o700)
-    shutil.copy2(BIN / "paseka-backup", PREVIOUS / "paseka-backup")
     shutil.copytree(PASEKA_CONF, PREVIOUS / "config", symlinks=True)
     shipped = replicated(backup)
-    need = sum(db.stat().st_size for db in shipped if db.exists())
-    free = shutil.disk_usage(HOME).free
+    files = [f for db in shipped for f in (db, db.with_name(f"{db.name}-wal")) if f.exists()]
+    need = sum(f.stat().st_size for f in files) + SPARE_BYTES
+    free = shutil.disk_usage(PREVIOUS).free
     if free < need:
-        raise CanaryError(f"a rollback may need {need >> 20} MiB for the replicated databases, {free >> 20} are free")
-    copies: dict[Path, Path | None] = dict.fromkeys(shipped)
+        raise CanaryError(f"the copies for a rollback and the update need {need >> 20} MiB, {free >> 20} are free")
+    copies: dict[Path, Path] = {}
+    for n, db in enumerate(shipped):
+        if db.exists():
+            copies[db] = PREVIOUS / f"replicated-{n}.pages"
+            with (contextlib.closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True, timeout=30)) as live,
+                  contextlib.closing(sqlite3.connect(copies[db])) as copy):
+                copy.execute("PRAGMA synchronous = OFF")  # else an fsync every 2 MiB, on a slow disk
+                live.backup(copy)
     manifest = backup["spool"] / "manifest.json"
     try:
         files = json.loads(manifest.read_text(encoding="utf-8"))["files"]
@@ -492,18 +501,20 @@ def keep_previous(backup: dict) -> dict[Path, tuple]:
     return {db: (was, copy) for db, copy in copies.items() if (was := schema(db)) is not None}
 
 
-def put_back(db: Path, copy: Path | None, moment: str, stamp: str) -> None:
+def put_back(db: Path, copy: Path, stamp: str) -> None:
     """``db`` as it was before the update; the replaced one and its companions stay beside it."""
     part = db.with_name(f"{db.name}.canary-part")
     part.unlink(missing_ok=True)
-    if copy is None:
-        run([str(PREVIOUS / "paseka-backup"), "replica-restore", str(db), str(part), moment], 7200, check=True)
-    elif copy.suffix == ".rows":
+    if copy.suffix == ".rows":
         run(["sqlite3", "-bail", str(part), f'.read "{copy}"'], 7200, check=True)
+    elif copy.stat().st_nlink == 1:
+        shutil.move(copy, part)  # not the backup's too: no room for another copy is needed
     else:
         shutil.copy2(copy, part)
     if schema(part) is None:
         raise CanaryError(f"the copy of before the update, {part}, cannot be read")
+    for made in ("-wal", "-shm"):  # by that look at it
+        part.with_name(part.name + made).unlink(missing_ok=True)
     if db.exists():
         shutil.copymode(db, part)
     for old in (db, *(db.with_name(db.name + s) for s in ("-wal", "-shm", "-journal")),
@@ -513,7 +524,7 @@ def put_back(db: Path, copy: Path | None, moment: str, stamp: str) -> None:
     part.rename(db)
 
 
-def roll_back(kept: dict[Path, tuple], moment: str) -> tuple[bool, list[str]]:
+def roll_back(kept: dict[Path, tuple]) -> tuple[bool, list[str]]:
     """The config directory, then each database whose schema changed since `keep_previous`, as they
     were before the update; the units are stopped. A database that cannot be put back does not
     keep the others from it. Whether all went well, and what it did, one line each."""
@@ -528,7 +539,7 @@ def roll_back(kept: dict[Path, tuple], moment: str) -> tuple[bool, list[str]]:
         if schema(db) == was:
             continue
         try:
-            put_back(db, copy, moment, stamp)
+            put_back(db, copy, stamp)
             done.append(f"put back {db}, whose schema the update changed")
         except FAILURES as e:
             well = False
@@ -601,8 +612,11 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
         run_tag = f"{TAG_KEEP}-{now.strftime('%Y%m%dT%H%M%S')}"
         snap = take_snapshot(backup, repository, started, run_tag)
         report["snapshot"] = snap["id"]
-        kept = keep_previous(backup)
-        moment = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            kept = keep_previous(backup)
+        except FAILURES:
+            shutil.rmtree(PREVIOUS, ignore_errors=True)
+            raise
     except FAILURES as e:
         return finish("failed", f"no update: {e}", 1)
 
@@ -632,7 +646,7 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
         running = units_in("active,activating")
         if running:
             systemctl("stop", *running, timeout=900)
-        well, steps = roll_back(kept, moment)
+        well, steps = roll_back(kept)
         report["steps"] += steps
         again = bootstrap(config, previous, script)
         report["steps"].append(f"bootstrap --tag {previous}: {exit_text(again)}")
@@ -652,6 +666,7 @@ def command_run(config: dict, mode: str | None, dry_run: bool) -> int:
     if again.returncode != 0 or not ok or not well:
         return finish("restore-failed", f"{target} failed ({why}); {previous} is installed again but not "
                       "healthy; the install needs a hand", 1)
+    shutil.rmtree(PREVIOUS, ignore_errors=True)
     return finish("restored", f"{target} failed ({why}); back on {previous}, whose doctor passes", 0)
 
 

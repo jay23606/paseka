@@ -194,10 +194,13 @@ class Night(unittest.TestCase):
         for directory in (self.conf, spool, self.home / "bin", self.home / "data"):
             directory.mkdir(parents=True)
         (self.conf / "paseka.toml").write_text("old = 1\n")
-        (self.home / "bin/paseka-backup").write_text("old release")
         self.pages, self.rows, self.shipped = (self.home / "data" / n for n in ("pages.db", "rows.db", "shipped.db"))
         for db in (self.pages, self.rows, self.shipped):
             make(db, 1, "before")
+        # As Litestream has it: in WAL mode.
+        with sqlite3.connect(self.shipped) as c:
+            c.execute("PRAGMA journal_mode = WAL")
+        c.close()
         shutil.copy(self.pages, spool / "pages.db")
         (spool / "rows.db.sql").write_text("CREATE TABLE t(v1);\nINSERT INTO t VALUES('before');\nPRAGMA user_version=1;\n")
         (spool / "manifest.json").write_text(json.dumps({"files": [
@@ -207,7 +210,6 @@ class Night(unittest.TestCase):
         (spool.parent / "litestream.yml").write_text(f'dbs:\n  - path: "{self.shipped}"\n    replicas:\n'
                                                      '      - type: s3\n        path: "x/shipped"\n')
         self.migrates = [self.pages, self.rows, self.shipped]
-        self.replica_fails = False
         self.installs: list[str] = []
         self.install_codes = {"v0.2.0": 0, "v0.1.0": 0}
         self.doctors = [(False, ["FAIL synthetic"]), (True, [])]
@@ -223,7 +225,7 @@ class Night(unittest.TestCase):
         def run(command, timeout, **kwargs):
             if command[0] == "sqlite3":
                 return real_run(command, timeout, **kwargs)
-            return self.replica_restore(command)
+            raise AssertionError(f"the rollback runs {command}")
 
         for name, value in {
             "HOME": self.home, "STATE": self.home / "canary", "PREVIOUS": self.home / "canary/previous",
@@ -243,23 +245,12 @@ class Night(unittest.TestCase):
         self.installs.append(tag)
         if tag == "v0.2.0":
             (self.conf / "paseka.toml").write_text("old = 1\nnew = 2\n")
-            (self.home / "bin/paseka-backup").write_text("new release")
             for db in (self.pages, self.rows, self.shipped):
                 make(db, 2 if db in self.migrates else 1, "after")
         code = self.install_codes[tag]
         if isinstance(code, Exception):
             raise code
         return subprocess.CompletedProcess([], code, "", "")
-
-    def replica_restore(self, command):
-        """``paseka-backup replica-restore DB OUTPUT TIME``, of the old release on the old config."""
-        self.assertEqual((command[1], command[2]), ("replica-restore", str(self.shipped)))
-        self.assertEqual(Path(command[0]).read_text(), "old release")
-        self.assertEqual((self.conf / "paseka.toml").read_text(), "old = 1\n")
-        if self.replica_fails:
-            raise canary.CanaryError("no matching backups found")
-        make(Path(command[3]), 1, "before")
-        return subprocess.CompletedProcess(command, 0, "", "")
 
     def night(self) -> tuple[int, dict]:
         code = canary.command_run(self.config, "nightly", False)
@@ -282,8 +273,10 @@ class Night(unittest.TestCase):
         self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
         self.assertEqual((self.conf / "paseka.toml").read_text(), "old = 1\n")
         self.assertEqual(self.texts(), ["before"] * 3)
-        self.assertEqual([text(p) for p in sorted(self.home.glob("data/*.before-restore-*"))], ["after"] * 3)
+        self.assertEqual([text(p) for p in sorted(self.home.glob("data/*.db.before-restore-*"))], ["after"] * 3)
         self.assertEqual(len(list(self.home.glob("conf/paseka.before-restore-*"))), 1)
+        self.assertEqual(list(self.home.glob("data/*.canary-part*")), [])
+        self.assertFalse((self.home / "canary/previous").exists())
         self.assertEqual(self.calls("stop"), ["paseka-hive.timer", "paseka-engine.service"])
         self.assertEqual(self.calls("start"), ["paseka-engine.service", "paseka-hive.timer"])
 
@@ -305,8 +298,8 @@ class Night(unittest.TestCase):
                 self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
 
     def test_a_database_that_cannot_be_put_back_leaves_the_rest_rolled_back(self):
-        self.replica_fails = True
-        code, report = self.night()
+        with mock.patch.object(canary.shutil, "move", side_effect=OSError("no space left")):
+            code, report = self.night()
         self.assertEqual((code, report["outcome"]), (1, "restore-failed"), report)
         self.assertEqual(self.installs, ["v0.2.0", "v0.1.0"])
         self.assertEqual(self.texts(), ["before", "before", "after"])
@@ -326,6 +319,7 @@ class Night(unittest.TestCase):
                 with mock.patch.object(where, name, fake):
                     code, report = self.night()
                 self.assertEqual((code, report["outcome"], self.installs), (1, "failed", []), report)
+                self.assertFalse((self.home / "canary/previous").exists())
 
 
 if __name__ == "__main__":

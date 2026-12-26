@@ -327,10 +327,10 @@ in the installed release), and only over a release: a build between two releases
 installed again by tag. A red night no longer restores the whole snapshot. That needed the new
 release's `paseka-backup` to read the config, room for a second copy of the state directory, and,
 with replication on, it brought back a state directory without the replicated databases. The run
-now keeps the installed `paseka-backup`, the config directory and the backup run's copies of the
-databases before it updates. A rollback puts the config back, and each database whose schema the
-update changed, a replicated one by `paseka-backup replica-restore`, then installs the previous
-release. What was written since to every other file stays. The snapshot is for a rollback by hand.
+now keeps the config directory and a copy of each database before it updates: the backup run's, or
+its own of a replicated one, since a restore from the replica takes every WAL since its last weekly
+snapshot (over 9 GB for a store of 0.6 GB). A rollback puts the config back, and each database whose
+schema the update changed, then installs the previous release. What was written since to every other file stays. The snapshot is for a rollback by hand.
 
 ## Amendment 2026-12-13: the bot pushes with the org's GitHub App
 

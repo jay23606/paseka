@@ -30,10 +30,9 @@ the canary reports `failed` with `is no release` until you install a release tha
    `repository` tagged `canary` and `canary-<YYYYMMDDTHHMMSS>`, the run's own tag (restic gives a
    snapshot a new id when its tags change, so the run finds it again by that tag); `canary` must be among `keep_tags` of
    `[retention]` in `backup.toml`, so that no retention forgets it. Then it keeps in
-   `~/.local/state/paseka-canary/previous` what a rollback needs: the installed `paseka-backup`,
-   the config directory and the backup run's copy of each database. With replication on, a database
-   Litestream ships has no such copy and would come back from its replica; without room on the disk
-   for all of those the night ends as `failed`, nothing changed.
+   `~/.local/state/paseka-canary/previous` what a rollback needs: the config directory and a copy
+   of each database, the backup run's or, of one Litestream ships, its own. Without room on the
+   disk for those copies and 2 GiB more the night ends as `failed`, nothing changed.
 3. **Update.** The install command of the README for this account with `--channel nightly --tag
    <release>`: the script of `bootstrap_url` piped into `sudo -n timeout ... sh -s -- --user
    <account>` (`bootstrap = "root"`, as the README installs) or into `timeout ... sh -s` as the
